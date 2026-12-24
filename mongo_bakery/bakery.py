@@ -1,4 +1,3 @@
-import importlib
 import inspect
 import re
 import sys
@@ -20,6 +19,7 @@ from mongoengine import (
 )
 from mongoengine.base import BaseField
 
+from mongo_bakery import bakery_fields_generators
 from mongo_bakery.errors import CannotGenerateError
 from mongo_bakery.nested_kwargs import split_nested_kwargs
 from mongo_bakery.sequences import Sequence, resolve_value
@@ -27,9 +27,6 @@ from mongo_bakery.uniqueness import UniqueValues, index_members, is_unique
 
 MAX_UNIQUE_ATTEMPTS = 10_000
 MAX_REALISTIC_ATTEMPTS = 100
-
-faker = Faker()
-bakery_fields_generators = importlib.import_module("mongo_bakery.bakery_fields_generators")
 
 
 class Baker:
@@ -491,6 +488,23 @@ class Baker:
         """
         Faker.seed(value)
 
+    def locale(self, locale: str) -> None:
+        """
+        Set the language and region of the generated data, `en_US` by default.
+
+        Args:
+            locale: The name of a Faker locale, such as `pt_BR`.
+
+        Raises:
+            ValueError: If Faker has no such locale. The current one is kept.
+        """
+        try:
+            if not (isinstance(locale, str) and locale):
+                raise ValueError("a single locale name is expected")
+            bakery_fields_generators.faker = Faker(locale)
+        except (AttributeError, ValueError):
+            raise ValueError(f"Invalid locale: {locale!r}. Use the name of a Faker locale, such as 'pt_BR'.") from None
+
     def register(self, field_class: type[BaseField], generator: Callable[..., Any]) -> None:
         """
         Set the function that generates values for a type of field.
@@ -570,7 +584,7 @@ class Baker:
         Returns:
             Any: One of the valid values declared in `field.choices`.
         """
-        choice = faker.random_element(field.choices)
+        choice = bakery_fields_generators.faker.random_element(field.choices)
         return choice[0] if isinstance(choice, list | tuple) else choice
 
     def _mock_default(self, field):

@@ -9,6 +9,7 @@ from mongoengine.base import get_document
 from mongo_bakery.errors import CannotGenerateError
 from mongo_bakery.uniqueness import is_unique
 
+# The only instance in the library, replaced by `Baker.locale`.
 faker = Faker()
 
 EMAIL_SUFFIX = "@a.co"
@@ -142,7 +143,9 @@ def mock_EmailField(field):
 
 
 def mock_URLField(field):
-    return faker.url()
+    value = faker.url()
+    # Some locales have domains in other alphabets, which MongoEngine rejects.
+    return value if value.isascii() else f"https://{faker.pystr().lower()}.example.com/"
 
 
 def mock_UUIDField(field):
