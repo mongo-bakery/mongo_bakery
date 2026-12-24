@@ -194,6 +194,21 @@ baker.seed(1234)
 customer = baker.make(Customer)  # always the same field values for this seed
 ```
 
+### Data in other languages with `baker.locale`
+
+Generated data is in American English by default. Call `baker.locale` with the name of a
+[Faker locale](https://faker.readthedocs.io/en/stable/locales.html) to change it:
+
+```python
+baker.locale("pt_BR")
+customer = baker.make(Customer)
+customer.name  # e.g. "Benício da Cunha"
+customer.cpf   # e.g. "743.802.596-92", from a provider that only exists in this locale
+```
+
+The `baker` fixture restores the previous locale at the end of each test. To use the same one in every test, set it in
+your `conftest.py`.
+
 ### Custom fields
 
 A field that inherits from a MongoEngine field gets the same kind of value as its parent:
