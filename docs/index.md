@@ -281,6 +281,21 @@ test, so they stay visible in it.
 - An embedded document passed to the recipe is shared by every document created, so changing it in one test affects the
   others. Use `address__city="Recife"` or `address=lambda: Address(city="Recife")` instead.
 
+### Type checking
+
+The library ships type information, so editors and type checkers know the class of the documents:
+
+```python
+from mongo_bakery import Baker
+
+
+def test_something(baker: Baker):
+    baker.make(Customer)  # Customer
+    baker.make(Customer, _quantity=3)  # list[Customer]
+```
+
+If `_quantity` is a variable, the type is always a list, although `baker.make` returns a single document when it is 1.
+
 ### Cleaning up
 
 `baker.make` keeps track of every instance it saved. Call `baker.cleanup()` (e.g. in a test teardown/fixture) to

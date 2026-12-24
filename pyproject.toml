@@ -60,6 +60,7 @@ dev = [
     "mypy>=2.3.0",
     "ruff>=0.9.6",
     "taskipy>=1.14.1",
+    "ty>=1.5.0",
 ]
 docs = [
     "mkdocs-material>=9.6.4",
@@ -101,12 +102,8 @@ convention = "google"
 [tool.ruff.lint.mccabe]
 max-complexity = 20
 
-[tool.mypy]
-python_version = "3.10"
-
-[[tool.mypy.overrides]]
-module = "mongoengine.*"
-ignore_missing_imports = true
+[tool.ty.terminal]
+error-on-warning = true
 
 [tool.pytest.ini_options]
 python_files = [
@@ -121,7 +118,7 @@ testpaths = [
 
 [tool.taskipy.tasks]
 lint = 'uv run ruff check'
-typecheck = 'uv run mypy mongo_bakery'
+typecheck = 'uv run ty check mongo_bakery'
 pre_test = 'task lint'
 test = 'coverage run -m pytest'
 post_test = 'coverage html'

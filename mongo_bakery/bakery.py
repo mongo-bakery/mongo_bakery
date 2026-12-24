@@ -1,10 +1,10 @@
 import inspect
 import re
 import sys
-from collections.abc import Callable, Collection, Iterator
+from collections.abc import Callable, Collection, Generator
 from contextlib import ExitStack, contextmanager
 from datetime import date, datetime, timedelta
-from typing import Any
+from typing import Any, Literal, overload
 from unittest.mock import MagicMock, patch
 
 from faker import Faker
@@ -20,6 +20,7 @@ from mongoengine import (
 from mongoengine.base import BaseField
 
 from mongo_bakery import bakery_fields_generators
+from mongo_bakery.documents import DocumentClass, DocumentType, fields_of
 from mongo_bakery.errors import CannotGenerateError
 from mongo_bakery.nested_kwargs import split_nested_kwargs
 from mongo_bakery.sequences import Sequence, resolve_value
@@ -30,7 +31,7 @@ MAX_REALISTIC_ATTEMPTS = 100
 
 
 class Baker:
-    def __init__(self, mock_class=None):
+    def __init__(self, mock_class: list[Any] | None = None) -> None:
         self._dependencies_to_patch = mock_class or []
         self._created_instances = []
         self._generation_chain = []
@@ -40,7 +41,7 @@ class Baker:
         self._silenced_classes = []
         self._registered_generators = {}
 
-    def mock_dependencies(self, mock_class: list):
+    def mock_dependencies(self, mock_class: list[Any]) -> None:
         """
         Mocks the specified dependencies for testing purposes.
 
@@ -49,13 +50,31 @@ class Baker:
         """
         self._dependencies_to_patch = mock_class
 
+    @overload
     def make(
         self,
-        document_class: type[Document],
+        document_class: type[DocumentType],
+        _quantity: Literal[1] = 1,
+        _fill_optional: bool | Collection[str] = False,
+        **kwargs: Any,
+    ) -> DocumentType: ...
+
+    @overload
+    def make(
+        self,
+        document_class: type[DocumentType],
+        _quantity: int,
+        _fill_optional: bool | Collection[str] = False,
+        **kwargs: Any,
+    ) -> list[DocumentType]: ...
+
+    def make(
+        self,
+        document_class: type[DocumentType],
         _quantity: int = 1,
         _fill_optional: bool | Collection[str] = False,
         **kwargs: Any,
-    ) -> Document | list[Document]:
+    ) -> DocumentType | list[DocumentType]:
         """
         Creates and saves one or more instances of a MongoEngine document.
 
@@ -83,13 +102,31 @@ class Baker:
         with self._temporarily(_saving=True):
             return self._create(document_class, _quantity, kwargs, _fill_optional)
 
+    @overload
     def prepare(
         self,
-        document_class: type[Document],
+        document_class: type[DocumentType],
+        _quantity: Literal[1] = 1,
+        _fill_optional: bool | Collection[str] = False,
+        **kwargs: Any,
+    ) -> DocumentType: ...
+
+    @overload
+    def prepare(
+        self,
+        document_class: type[DocumentType],
+        _quantity: int,
+        _fill_optional: bool | Collection[str] = False,
+        **kwargs: Any,
+    ) -> list[DocumentType]: ...
+
+    def prepare(
+        self,
+        document_class: type[DocumentType],
         _quantity: int = 1,
         _fill_optional: bool | Collection[str] = False,
         **kwargs: Any,
-    ) -> Document | list[Document]:
+    ) -> DocumentType | list[DocumentType]:
         """
         Creates one or more instances of a MongoEngine document without saving them.
 
@@ -115,7 +152,7 @@ class Baker:
             return self._create(document_class, _quantity, kwargs, _fill_optional)
 
     @contextmanager
-    def _temporarily(self, **attributes: Any) -> Iterator[None]:
+    def _temporarily(self, **attributes: Any) -> Generator[None, None, None]:
         """
         Change attributes of the baker for the duration of the block.
 
@@ -129,7 +166,7 @@ class Baker:
         finally:
             vars(self).update(previous)
 
-    def _create_related(self, document_class: type[Document]) -> Document | list[Document]:
+    def _create_related(self, document_class: type[DocumentType]) -> DocumentType | list[DocumentType]:
         """
         Create a document for a field of the one being generated, saving it only if that one is saved.
 
@@ -142,7 +179,7 @@ class Baker:
         self._check_cycle(document_class)
         return self._create(document_class, 1, {}, self._inherited_fill_optional(document_class))
 
-    def _check_cycle(self, document_class: type[Document]) -> None:
+    def _check_cycle(self, document_class: DocumentClass) -> None:
         """
         Make sure that no document of the given class is being generated, since that would never end.
 
@@ -159,17 +196,17 @@ class Baker:
                 "Pass an explicit value via kwargs to break the cycle."
             )
 
-    def _inherited_fill_optional(self, document_class: type[Document]) -> bool:
+    def _inherited_fill_optional(self, document_class: DocumentClass) -> bool:
         """Check whether a related document is also filled: only if it is embedded and everything is being filled."""
         return self._fill_optional is True and issubclass(document_class, EmbeddedDocument)
 
     def _create(
         self,
-        document_class: type[Document],
+        document_class: type[DocumentType],
         quantity: int,
         kwargs: dict[str, Any],
         fill_optional: bool | Collection[str],
-    ) -> Document | list[Document]:
+    ) -> DocumentType | list[DocumentType]:
         """
         Create the instances for `make` and `prepare`.
 
@@ -188,7 +225,7 @@ class Baker:
         if isinstance(fill_optional, str):
             raise ValueError("_fill_optional must be a bool or a list of field names")
         if not isinstance(fill_optional, bool):
-            unknown = [name for name in fill_optional if name not in document_class._fields]
+            unknown = [name for name in fill_optional if name not in fields_of(document_class)]
             if unknown:
                 raise ValueError(f"_fill_optional: {document_class.__name__} has no field named {', '.join(unknown)}")
         own_kwargs, nested_kwargs = split_nested_kwargs(document_class, kwargs)
@@ -200,7 +237,7 @@ class Baker:
         ):
             patch_dependencies = self._build_dependency_patches(document_class)
 
-            instances = []
+            instances: list[Any] = []
             with ExitStack() as stack:
                 for mock in patch_dependencies.values():
                     stack.enter_context(mock)
@@ -241,7 +278,7 @@ class Baker:
         return instance
 
     @contextmanager
-    def _tracking(self, document_class: type[Document]) -> Iterator[None]:
+    def _tracking(self, document_class: DocumentClass) -> Generator[None, None, None]:
         """
         Track `document_class` as in-progress for the duration of the block.
 
@@ -258,7 +295,7 @@ class Baker:
             self._generation_chain.pop()
 
     @contextmanager
-    def _signals_disabled(self, document_class: type[Document]) -> Iterator[None]:
+    def _signals_disabled(self, document_class: DocumentClass) -> Generator[None, None, None]:
         """
         Disconnect `document_class`'s `post_save` signal for the duration of the block.
 
@@ -267,18 +304,18 @@ class Baker:
         """
         # A nested document of the same class must leave the signal disabled for the outer one.
         already_disabled = document_class in self._silenced_classes
-        has_post_save = hasattr(document_class, "post_save") and not already_disabled
+        post_save: Any = None if already_disabled else getattr(document_class, "post_save", None)
         self._silenced_classes.append(document_class)
-        if has_post_save:
-            signals.post_save.disconnect(document_class.post_save, sender=document_class)
+        if post_save:
+            signals.post_save.disconnect(post_save, sender=document_class)
         try:
             yield
         finally:
             self._silenced_classes.pop()
-            if has_post_save:
-                signals.post_save.connect(document_class.post_save, sender=document_class)
+            if post_save:
+                signals.post_save.connect(post_save, sender=document_class)
 
-    def _build_dependency_patches(self, document_class: type[Document]) -> dict[str, Any]:
+    def _build_dependency_patches(self, document_class: DocumentClass) -> dict[str, Any]:
         """
         Build the `unittest.mock.patch` objects for dependencies actually referenced by the document's module.
 
@@ -307,7 +344,7 @@ class Baker:
         return patch_dependencies
 
     def _build_instance_data(
-        self, document_class: type[Document], kwargs: dict[str, Any], nested_kwargs: dict[str, Any]
+        self, document_class: DocumentClass, kwargs: dict[str, Any], nested_kwargs: dict[str, Any]
     ) -> dict[str, Any]:
         """
         Resolve constructor kwargs for a single instance of `document_class`.
@@ -329,7 +366,7 @@ class Baker:
         """
         instance_data = {}
         generated = set()
-        for field_name, field in document_class._fields.items():
+        for field_name, field in fields_of(document_class).items():
             if field_name in kwargs or field_name == "id":
                 continue
             if field_name in nested_kwargs:
@@ -406,7 +443,7 @@ class Baker:
             raise
 
     def _replace_repeated_unique_values(
-        self, document_class: type[Document], instance_data: dict[str, Any], generated: set[str], explicit: set[str]
+        self, document_class: DocumentClass, instance_data: dict[str, Any], generated: set[str], explicit: set[str]
     ) -> None:
         """
         Generate new values for unique fields until none repeats a value used by another document.
@@ -425,7 +462,7 @@ class Baker:
                 class can be used in fields with separate indexes; MongoDB has the final word.
         """
         replaceable = {}
-        for name, field in document_class._fields.items():
+        for name, field in fields_of(document_class).items():
             if name in instance_data and is_unique(field):
                 members = {member.split(".")[0] for member in index_members(field)}
                 replaceable[name] = (members & generated) | ({name} - explicit)
@@ -435,12 +472,12 @@ class Baker:
             repeated = [
                 name
                 for name, members in replaceable.items()
-                if members and self._unique_values.is_used(document_class, document_class._fields[name], instance_data)
+                if members and self._unique_values.is_used(document_class, fields_of(document_class)[name], instance_data)
             ]
             if not repeated:
                 break
             for member in sorted(set().union(*(replaceable[name] for name in repeated))):
-                field = document_class._fields[member]
+                field = fields_of(document_class)[member]
                 is_plain_string = self._find_generator(field) is bakery_fields_generators.mock_StringField
                 if attempt >= MAX_REALISTIC_ATTEMPTS and is_plain_string and not field.choices:
                     # Faker's words and providers have a limited number of values.
@@ -454,7 +491,7 @@ class Baker:
                 "Pass an explicit value via kwargs, or call baker.cleanup() to delete the existing documents."
             )
         for name in replaceable:
-            self._unique_values.use(document_class, document_class._fields[name], instance_data)
+            self._unique_values.use(document_class, fields_of(document_class)[name], instance_data)
 
     def seq(
         self,
@@ -591,7 +628,7 @@ class Baker:
         """When there is no match for the field type."""
         raise CannotGenerateError(f"No mock defined for field type: {type(field).__name__}")
 
-    def cleanup(self):
+    def cleanup(self) -> None:
         """
         Delete all created instances.
 

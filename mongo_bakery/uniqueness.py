@@ -1,4 +1,4 @@
-from collections.abc import Hashable, Iterator
+from collections.abc import Generator, Hashable
 from contextlib import contextmanager
 from itertools import product
 from typing import Any
@@ -35,7 +35,7 @@ class UniqueValues:
         self._preparing_depth = 0
 
     @contextmanager
-    def saving(self, document_class: type[Document]) -> Iterator[UsedValues]:
+    def saving(self, document_class: type[Document]) -> Generator[UsedValues, None, None]:
         """
         Collect the values used while a document (and the ones embedded in it) is being generated.
 
@@ -61,7 +61,7 @@ class UniqueValues:
         self._saved.update(dict.fromkeys(values, instance))
 
     @contextmanager
-    def preparing(self) -> Iterator[None]:
+    def preparing(self) -> Generator[None, None, None]:
         """
         Keep the values passed to `reserve` as used until the block ends.
 

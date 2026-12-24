@@ -33,7 +33,7 @@ jobs:
         run: uv run ruff check
 
       - name: Run type checker
-        run: uv run mypy mongo_bakery
+        run: uv run ty check mongo_bakery
 
       - name: Run tests
         run: |
