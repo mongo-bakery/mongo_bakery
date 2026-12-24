@@ -241,6 +241,31 @@ one type in their `choices`.
 A `GenericReferenceField`, `GenericLazyReferenceField` or `GenericEmbeddedDocumentField` needs `choices`, so
 `baker.make` can pick one of the allowed types. Without it, pass the document explicitly.
 
+### Reusing values with `Recipe`
+
+When several tests need the same combination of values, give it a name:
+
+```python
+from mongo_bakery import Recipe
+
+vip_customer = Recipe(Customer, vip=True, loyalty_points=1000)
+
+vip_customer.make()
+vip_customer.make(name="Ana", _quantity=3)
+vip_customer.prepare()
+
+baker.make(Order, customer=vip_customer.make)  # as the value of a field
+```
+
+Recipes are optional, and you don't need one for each Document. Prefer `baker.make` when the values matter to a single
+test, so they stay visible in it.
+
+- Values passed to `make` and `prepare` take precedence over the recipe. Passing a document (`address=...`) discards the
+  nested values the recipe has for it (`address__city=...`), and vice versa.
+- `baker.seq` and iterators continue from one call to the next, even across tests.
+- An embedded document passed to the recipe is shared by every document created, so changing it in one test affects the
+  others. Use `address__city="Recife"` or `address=lambda: Address(city="Recife")` instead.
+
 ### Cleaning up
 
 `baker.make` keeps track of every instance it saved. Call `baker.cleanup()` (e.g. in a test teardown/fixture) to
