@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "mongo-bakery"
-version = "0.3.0"
+version = "0.4.0"
 description = "This project aims to simplify the process of creating MongoDB documents for testing purposes."
 readme = "README.md"
 license = "GPL-3.0-or-later"
