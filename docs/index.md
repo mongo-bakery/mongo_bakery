@@ -19,6 +19,27 @@ applications that rely on MongoDB as their primary database.
 uv add mongo-bakery
 ```
 
+### Running tests without a MongoDB server
+
+`baker.make` saves documents, so MongoEngine must be connected to a database. To use an in-memory one, provided by
+[mongomock](https://github.com/mongomock/mongomock), add this to your `conftest.py`:
+
+```python
+import mongoengine
+import mongomock
+import pytest
+
+
+@pytest.fixture(scope="session", autouse=True)
+def mongo_connection():
+    mongoengine.connect("test", mongo_client_class=mongomock.MongoClient, uuidRepresentation="standard")
+    yield
+    mongoengine.disconnect()
+```
+
+`pytest` and `mongomock` are installed together with `mongo-bakery`. If you connect to a real server instead, use a
+separate database for the tests.
+
 ## Usage
 
 `mongo_bakery` fills in a MongoEngine `Document` (or `EmbeddedDocument`) with realistic fake data so you don't have to

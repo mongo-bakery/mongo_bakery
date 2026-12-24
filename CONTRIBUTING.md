@@ -46,8 +46,16 @@ uv run task test       # pytest + coverage, then generate an html coverage repor
 uv run task docs       # serve the documentation site locally
 ```
 
-Run `lint`, `typecheck` and `test` before opening a pull request — these are exactly the checks run in CI
+Run `lint`, `typecheck` and `test` before opening a pull request — these are the checks run in CI
 (`.github/workflows/ci.yml`).
+
+Development uses Python 3.14, set in `.python-version`, but the library supports Python 3.10 and later. CI runs the tests
+on each version from 3.10 to 3.14, with `pytest` 7, 8 and 9. To run them on another version locally, without changing
+your environment:
+
+```bash
+uv run --isolated --python 3.10 pytest
+```
 
 ## Code style
 
