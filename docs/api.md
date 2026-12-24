@@ -8,6 +8,8 @@
 
 ::: mongo_bakery.errors
 
+::: mongo_bakery.files
+
 ::: mongo_bakery.nested_kwargs
 
 ::: mongo_bakery.patterns

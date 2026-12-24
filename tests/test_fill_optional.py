@@ -5,7 +5,6 @@ from mongoengine import (
     EmbeddedDocument,
     EmbeddedDocumentField,
     EmbeddedDocumentListField,
-    FileField,
     GenericReferenceField,
     IntField,
     ListField,
@@ -14,6 +13,7 @@ from mongoengine import (
     StringField,
     signals,
 )
+from mongoengine.base import BaseField
 
 
 class Contact(EmbeddedDocument):
@@ -86,11 +86,15 @@ class Lead(Document):
     meta = {"collection": "optional_leads"}
 
 
+class UnknownField(BaseField):
+    """A custom field without a registered generator."""
+
+
 class Unfillable(Document):
     """A document with optional fields that can't be generated."""
 
     name = StringField()
-    attachment = FileField()
+    custom = UnknownField()
     anything = GenericReferenceField()
 
     meta = {"collection": "optional_unfillable"}
@@ -238,19 +242,17 @@ def test_fill_optional_skips_fields_it_cannot_generate(baker):
     """
     Test how fields without a generator are handled (issue #86).
 
-    The document isn't saved because deleting one with a `FileField` requires GridFS.
-
     Asserts:
     - With `True`, they are left empty and the others are filled.
     - When listed, the error explains the problem.
     """
     instance = baker.prepare(Unfillable, _fill_optional=True)
     assert instance.name
-    assert not instance.attachment
+    assert instance.custom is None
     assert instance.anything is None
 
-    with pytest.raises(ValueError, match="No mock defined for field type: FileField"):
-        baker.prepare(Unfillable, _fill_optional=["attachment"])
+    with pytest.raises(ValueError, match="No mock defined for field type: UnknownField"):
+        baker.prepare(Unfillable, _fill_optional=["custom"])
     with pytest.raises(ValueError, match="no fixed document_type"):
         baker.prepare(Unfillable, _fill_optional=["anything"])
 
