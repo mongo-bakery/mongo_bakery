@@ -149,6 +149,25 @@ baker.seed(1234)
 customer = baker.make(Customer)  # always the same field values for this seed
 ```
 
+### Custom fields
+
+A field that inherits from a MongoEngine field gets the same kind of value as its parent:
+
+```python
+class SlugField(StringField):
+    pass
+
+
+class Article(Document):
+    slug = SlugField(required=True)
+
+
+baker.make(Article)
+```
+
+If the field has its own validation rules, the generated value may not follow them and MongoEngine raises a
+`ValidationError`. In that case, pass the value explicitly.
+
 ### Embedded and referenced Documents
 
 `EmbeddedDocumentField` and `ReferenceField` are resolved recursively with `baker.make`, so nested documents are

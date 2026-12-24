@@ -2,7 +2,7 @@ import importlib
 import inspect
 import re
 import sys
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -16,7 +16,6 @@ from mongoengine import (
     GenericEmbeddedDocumentField,
     GenericReferenceField,
     SequenceField,
-    StringField,
     signals,
 )
 
@@ -251,7 +250,8 @@ class Baker:
                 break
             for member in sorted(set().union(*(replaceable[name] for name in repeated))):
                 field = document_class._fields[member]
-                if attempt >= MAX_REALISTIC_ATTEMPTS and type(field) is StringField and not field.choices:
+                is_plain_string = self._find_generator(field) is bakery_fields_generators.mock_StringField
+                if attempt >= MAX_REALISTIC_ATTEMPTS and is_plain_string and not field.choices:
                     # Faker's words and providers have a limited number of values.
                     instance_data[member] = bakery_fields_generators._random_text(field)
                 else:
@@ -312,13 +312,26 @@ class Baker:
         if field.choices and not isinstance(field, GenericReferenceField | GenericEmbeddedDocumentField):
             return self._mock_choice(field)
 
-        field_type = type(field).__name__
-        mock_method_name = f"mock_{field_type}"
-        mock_method = getattr(bakery_fields_generators, mock_method_name, self._mock_default)
-
+        mock_method = self._find_generator(field)
         if "baker" in inspect.signature(mock_method).parameters:
             return mock_method(field, self)
         return mock_method(field)
+
+    def _find_generator(self, field: Any) -> Callable[..., Any]:
+        """
+        Find the generator for a field, falling back to the one of its closest parent class.
+
+        Args:
+            field: The field to generate a value for.
+
+        Returns:
+            Callable[..., Any]: The matching `mock_*` function, or `_mock_default` if there is none.
+        """
+        for field_class in type(field).__mro__:
+            generator = getattr(bakery_fields_generators, f"mock_{field_class.__name__}", None)
+            if generator is not None:
+                return generator
+        return self._mock_default
 
     def _mock_choice(self, field):
         """
