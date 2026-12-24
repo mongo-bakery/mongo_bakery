@@ -12,13 +12,14 @@ authors = [
     {name = "Roger Camargo", email = "huogerac@gmail.com"},
     {name = "Vicente Marçal", email = "vicente.marcal@gmail.com"}
 ]
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 dependencies = [
     "blinker>=1.9.0",
     "faker>=36.1.1",
     "mongoengine>=0.20.0",
     "mongomock>=4.3.0",
     "pytest>=7.0.0",
+    "rstr>=4.0.0,<5",
 ]
 keywords = [
     "MongoDB",
@@ -33,7 +34,6 @@ classifiers = [
     "License :: OSI Approved :: GNU General Public License v3 or later (GPLv3+)",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",

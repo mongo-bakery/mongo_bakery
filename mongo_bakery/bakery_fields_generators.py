@@ -4,9 +4,11 @@ from typing import Any
 
 from bson import ObjectId
 from faker import Faker
+from mongoengine import ValidationError
 from mongoengine.base import get_document
 
 from mongo_bakery.errors import CannotGenerateError
+from mongo_bakery.patterns import text_matching
 from mongo_bakery.uniqueness import is_unique
 
 # The only instance in the library, replaced by `Baker.locale`.
@@ -68,16 +70,29 @@ def _random_decimal(field: Any, low: str, high: str, precision: int) -> Decimal:
     return Decimal(units).scaleb(-precision)
 
 
-def _fits_length(field: Any, value: Any) -> bool:
-    """Check whether `value` satisfies the `min_length` and `max_length` declared on the field."""
+def _fits(field: Any, value: Any) -> bool:
+    """Check whether `value` satisfies the `min_length`, `max_length` and `regex` declared on the field."""
+    if field.regex is not None and not (isinstance(value, str) and field.regex.match(value)):
+        return False
     if field.min_length is None and field.max_length is None:
         return True
     return len(value) >= (field.min_length or 0) and (field.max_length is None or len(value) <= field.max_length)
 
 
+def _is_valid(field: Any, value: str) -> bool:
+    """Check whether the field accepts `value`, including the rules of its class, such as the format of an email."""
+    try:
+        field.validate(value)
+    except ValidationError:
+        return False
+    return True
+
+
 def _random_text(field: Any, suffix: str = "") -> str:
     """
     Generate random letters, followed by `suffix`, with a total length inside the field's limits.
+
+    If the field declares a `regex`, the text is generated from it instead.
 
     Args:
         field: The field whose `min_length` and `max_length` should be respected.
@@ -86,6 +101,8 @@ def _random_text(field: Any, suffix: str = "") -> str:
     Returns:
         str: The generated text.
     """
+    if field.regex is not None:
+        return text_matching(field, faker.random, lambda value: _is_valid(field, value))
     shortest = max(field.min_length or 0, len(suffix) + 1)
     longest = shortest + 10 if field.max_length is None else min(field.max_length, shortest + 10)
     length = faker.random_int(min=min(shortest, longest), max=longest)
@@ -139,7 +156,7 @@ def mock_Decimal128Field(field):
 
 def mock_EmailField(field):
     value = faker.email()
-    return value if _fits_length(field, value) else _random_text(field, suffix=EMAIL_SUFFIX)
+    return value if _fits(field, value) else _random_text(field, suffix=EMAIL_SUFFIX)
 
 
 def mock_URLField(field):
@@ -159,9 +176,9 @@ def mock_StringField(field):
             value = getattr(faker, field.name)()
         except TypeError:
             value = faker.word()
-    if not _fits_length(field, value):
+    if not _fits(field, value):
         value = faker.word()
-    return value if _fits_length(field, value) else _random_text(field)
+    return value if _fits(field, value) else _random_text(field)
 
 
 def mock_IntField(field):

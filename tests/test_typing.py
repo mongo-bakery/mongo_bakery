@@ -5,8 +5,9 @@ from importlib.resources import files
 import pytest
 
 USAGE = '''
+from typing import assert_type
+
 from mongoengine import Document, EmbeddedDocument, StringField
-from typing_extensions import assert_type
 
 from mongo_bakery import Baker, Recipe, baker
 
