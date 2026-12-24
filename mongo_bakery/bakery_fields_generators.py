@@ -220,7 +220,7 @@ def mock_ObjectIdField(field):
 
 
 def mock_ReferenceField(field, baker):
-    return baker.make(field.document_type)
+    return baker._create_related(field.document_type)
 
 
 mock_EmbeddedDocumentField = mock_ReferenceField
@@ -239,7 +239,7 @@ def mock_GenericReferenceField(field, baker):
     acyclic_types = [
         document_type for document_type in document_types if document_type not in baker._generation_chain
     ]
-    return baker.make(faker.random_element(acyclic_types or document_types))
+    return baker._create_related(faker.random_element(acyclic_types or document_types))
 
 
 mock_GenericLazyReferenceField = mock_GenericReferenceField

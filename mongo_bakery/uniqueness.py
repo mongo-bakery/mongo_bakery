@@ -31,6 +31,7 @@ class UniqueValues:
         self._saved: dict[tuple[IndexKey, IndexKey], Document] = {}
         self._unsaved: list[tuple[type[Document], UsedValues]] = []
         self._still_saved: UsedValues = set()
+        self._prepared: UsedValues = set()
 
     @contextmanager
     def saving(self, document_class: type[Document]) -> Iterator[UsedValues]:
@@ -58,6 +59,22 @@ class UniqueValues:
         """Remember `values` for as long as `instance` is in the database."""
         self._saved.update(dict.fromkeys(values, instance))
 
+    @contextmanager
+    def preparing(self) -> Iterator[None]:
+        """
+        Keep the values passed to `reserve` as used until the block ends.
+
+        They are forgotten afterwards because the documents that hold them are never saved.
+        """
+        try:
+            yield
+        finally:
+            self._prepared.clear()
+
+    def reserve(self, values: UsedValues) -> None:
+        """Mark the values of an unsaved document as used until the current `preparing` block ends."""
+        self._prepared.update(values)
+
     def tracks(self, document_class: type) -> bool:
         """Check whether values can be tracked: a standalone embedded document belongs to no collection."""
         return bool(self._unsaved) or not issubclass(document_class, EmbeddedDocument)
@@ -76,7 +93,7 @@ class UniqueValues:
         self._still_saved.clear()
 
     def _is_entry_used(self, entry: tuple[IndexKey, IndexKey]) -> bool:
-        if entry in self._still_saved or any(entry in values for _, values in self._unsaved):
+        if entry in self._still_saved or entry in self._prepared or any(entry in values for _, values in self._unsaved):
             return True
         instance = self._saved.get(entry)
         if instance is None:

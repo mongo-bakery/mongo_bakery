@@ -57,6 +57,23 @@ customers = baker.make(Customer, _quantity=5)
 len(customers)  # 5
 ```
 
+### Creating documents without saving them
+
+`baker.prepare` takes the same arguments as `baker.make`, but doesn't save anything. Use it for tests that only need
+the document in memory:
+
+```python
+customer = baker.prepare(Customer, loyalty_points=100)
+customer.pk  # None
+```
+
+Referenced documents aren't saved either. You can read them, but they must be saved before the document itself.
+
+- A `LazyReferenceField` only stores the id of the document, so it holds an empty reference. Pass a saved document if
+  you need it.
+- A `SequenceField` still takes its next number from the database, because MongoEngine does that when the document is
+  created.
+
 ### Not-required (optional) fields
 
 Optional fields (`required=False`) are **not** filled in automatically — `baker.make` only generates data for
