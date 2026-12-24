@@ -7,27 +7,18 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  uv:
-    name: mongo-bakery-ci
+  lint:
+    name: lint and types
     runs-on: ubuntu-latest
 
     steps:
       - uses: actions/checkout@v5
 
-      - name: Cache UV dependencies
-        id: uv-cache
-        uses: actions/cache@v5
-        with:
-          path: .uv-cache
-          key: setup-uv-1-${{ runner.os }}-${{ hashFiles('pyproject.toml') }}
-          restore-keys: |
-            setup-uv-1-${{ runner.os }}-
-
       - name: Install uv
         uses: astral-sh/setup-uv@v7
 
       - name: Install the project
-        run: uv sync --all-extras --dev
+        run: uv sync --dev
 
       - name: Run linters
         run: uv run ruff check
@@ -35,12 +26,44 @@ jobs:
       - name: Run type checker
         run: uv run ty check mongo_bakery
 
+  tests:
+    name: python ${{ matrix.python }}, pytest ${{ matrix.pytest }}
+    runs-on: ubuntu-latest
+
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ["3.10", "3.11", "3.12", "3.13", "3.14"]
+        pytest: ["7.*", "8.*", "9.*"]
+        include:
+          # The oldest supported version. It is older than Python 3.12 and doesn't fully work with it.
+          - python: "3.10"
+            pytest: "7.0.0"
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python }}
+
+      - name: Install the project
+        run: uv sync --dev
+
+      - name: Install pytest ${{ matrix.pytest }}
+        run: uv pip install --upgrade "pytest==${{ matrix.pytest }}"
+
+      # --no-sync keeps the version of pytest installed above.
       - name: Run tests
         run: |
-          uv run coverage run -m pytest tests
-          uv run coverage xml
+          uv run --no-sync python -VV
+          uv run --no-sync pytest --version
+          uv run --no-sync coverage run -m pytest tests
+          uv run --no-sync coverage xml
 
       - name: Upload coverage reports to Codecov
+        if: matrix.python == '3.14' && matrix.pytest == '9.*'
         uses: codecov/codecov-action@v6
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
