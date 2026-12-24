@@ -6,6 +6,7 @@ from bson import ObjectId
 from faker import Faker
 from mongoengine.base import get_document
 
+from mongo_bakery.errors import CannotGenerateError
 from mongo_bakery.uniqueness import is_unique
 
 faker = Faker()
@@ -230,7 +231,7 @@ mock_CachedReferenceField = mock_ReferenceField
 
 def mock_GenericReferenceField(field, baker):
     if not field.choices:
-        raise ValueError(
+        raise CannotGenerateError(
             f"{type(field).__name__} has no fixed document_type to mock automatically; "
             "declare its choices or pass an explicit value via baker.make(..., <field_name>=<document_instance>)."
         )

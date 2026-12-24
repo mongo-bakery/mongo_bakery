@@ -94,6 +94,16 @@ customer = baker.make(Customer, notes="VIP client", newsletter_opt_in=True)
 Keyword arguments always win over generated data, so this also works to override a required field with a specific
 value.
 
+To fill them too, use `_fill_optional`, either for every optional field or only for some of them:
+
+```python
+baker.make(Customer, _fill_optional=True)
+baker.make(Customer, _fill_optional=["notes"])
+```
+
+With `True`, the optional fields of embedded documents are also filled, but not the ones of referenced documents.
+Fields that can't be generated, or that would create an endless chain of documents, are left empty.
+
 ### Fields with realistic values
 
 For `StringField`s, `mongo_bakery` checks whether [Faker](https://faker.readthedocs.io/) has a provider method whose
