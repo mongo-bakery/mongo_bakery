@@ -35,6 +35,7 @@ class Baker:
         self._created_instances = []
         self._generation_chain = []
         self._unique_values = UniqueValues()
+        self._saving = True
 
     def mock_dependencies(self, mock_class: list):
         """
@@ -64,6 +65,64 @@ class Baker:
             ValueError: If the provided document_class is not a subclass of mongoengine.Document
                 or mongoengine.EmbeddedDocument, or if there are no values left for a unique field.
         """
+        with self._saving_mode(True):
+            return self._create(document_class, _quantity, kwargs)
+
+    def prepare(self, document_class: type[Document], _quantity: int = 1, **kwargs: Any) -> Document | list[Document]:
+        """
+        Creates one or more instances of a MongoEngine document without saving them.
+
+        Accepts the same arguments as `make` and generates the same data. Referenced documents aren't
+        saved either, so they must be saved before the document itself can be.
+
+        Args:
+            document_class (type[Document]): The MongoEngine document class to instantiate.
+            _quantity (int, optional): The number of instances to create. Defaults to 1.
+            **kwargs: Additional field values to set on the document instances.
+
+        Returns:
+            Document or list[Document]: A single document instance if _quantity is 1,
+            otherwise a list of document instances.
+
+        Raises:
+            ValueError: In the same cases as `make`.
+        """
+        with self._saving_mode(False), self._unique_values.preparing():
+            return self._create(document_class, _quantity, kwargs)
+
+    @contextmanager
+    def _saving_mode(self, saving: bool) -> Iterator[None]:
+        """
+        Set whether documents are saved for the duration of the block.
+
+        Args:
+            saving: Whether the documents created in the block, and the ones they reference, are saved.
+        """
+        previous = self._saving
+        self._saving = saving
+        try:
+            yield
+        finally:
+            self._saving = previous
+
+    def _create_related(self, document_class: type[Document]) -> Document | list[Document]:
+        """Create a document for a field of the one being generated, saving it only if that one is saved."""
+        return self._create(document_class, 1, {})
+
+    def _create(
+        self, document_class: type[Document], quantity: int, kwargs: dict[str, Any]
+    ) -> Document | list[Document]:
+        """
+        Create the instances for `make` and `prepare`.
+
+        Args:
+            document_class: The document class to instantiate.
+            quantity: The number of instances to create.
+            kwargs: Explicit field values.
+
+        Returns:
+            Document or list[Document]: A single instance if `quantity` is 1, otherwise a list.
+        """
         if not (issubclass(document_class, Document) or issubclass(document_class, EmbeddedDocument)):
             raise ValueError("The document must be a subclass of mongoengine.Document or mongoengine.EmbeddedDocument")
 
@@ -82,31 +141,36 @@ class Baker:
                 for mock in patch_dependencies.values():
                     stack.enter_context(mock)
 
-                for _ in range(_quantity):
+                for _ in range(quantity):
                     if issubclass(document_class, EmbeddedDocument):
                         instance = document_class(**self._build_instance_data(document_class, kwargs))
                     else:
-                        instance = self._make_and_save(document_class, kwargs)
+                        instance = self._create_document(document_class, kwargs)
                     instances.append(instance)
 
-            return instances if _quantity > 1 else instances[0]
+            return instances if quantity > 1 else instances[0]
 
-    def _make_and_save(self, document_class: type[Document], kwargs: dict[Any, Any]) -> Document:
+    def _create_document(self, document_class: type[Document], kwargs: dict[Any, Any]) -> Document:
         """
-        Create and save a single document, remembering it for `cleanup` and its unique values.
+        Create a single document and, unless it is only being prepared, save it.
+
+        Saved documents are remembered for `cleanup`, as well as their unique values.
 
         Args:
             document_class: The document class to instantiate.
             kwargs: Explicit field values passed to `make`.
 
         Returns:
-            Document: The saved document.
+            Document: The new document.
         """
         with self._unique_values.saving(document_class) as unique_values:
             instance = document_class(**self._build_instance_data(document_class, kwargs))
-            instance.save()
-            self._created_instances.append(instance)
-            self._unique_values.confirm(unique_values, instance)
+            if self._saving:
+                instance.save()
+                self._created_instances.append(instance)
+                self._unique_values.confirm(unique_values, instance)
+            else:
+                self._unique_values.reserve(unique_values)
         return instance
 
     @contextmanager
