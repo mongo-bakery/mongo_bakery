@@ -2,7 +2,6 @@ from typing import Any
 
 from mongoengine import (
     CachedReferenceField,
-    Document,
     EmbeddedDocumentField,
     GenericEmbeddedDocumentField,
     GenericReferenceField,
@@ -11,12 +10,14 @@ from mongoengine import (
 )
 from mongoengine.base import get_document
 
+from mongo_bakery.documents import DocumentClass, fields_of
+
 SEPARATOR = "__"
 
 
 def split_nested_kwargs(
-    document_class: type[Document], kwargs: dict[str, Any]
-) -> tuple[dict[str, Any], dict[str, tuple[type[Document], dict[str, Any]]]]:
+    document_class: DocumentClass, kwargs: dict[str, Any]
+) -> tuple[dict[str, Any], dict[str, tuple[DocumentClass, dict[str, Any]]]]:
     """
     Separate the values of a document from the ones meant for its related documents.
 
@@ -35,7 +36,7 @@ def split_nested_kwargs(
         ValueError: If a nested value can't be applied to its field.
     """
     own: dict[str, Any] = {}
-    nested: dict[str, tuple[type[Document], dict[str, Any]]] = {}
+    nested: dict[str, tuple[DocumentClass, dict[str, Any]]] = {}
     for name, value in kwargs.items():
         field_name = _find_field_name(document_class, name)
         if field_name is None or field_name == name:
@@ -52,7 +53,7 @@ def split_nested_kwargs(
     return own, nested
 
 
-def split_path(document_class: type[Document], name: str) -> list[str]:
+def split_path(document_class: DocumentClass, name: str) -> list[str]:
     """
     List the fields a kwarg goes through, such as `["customer", "name"]` for `customer__name`.
 
@@ -75,20 +76,20 @@ def split_path(document_class: type[Document], name: str) -> list[str]:
     return [field_name, *split_path(related_class, name[len(field_name + SEPARATOR) :])]
 
 
-def _find_field_name(document_class: type[Document], name: str) -> str | None:
+def _find_field_name(document_class: DocumentClass, name: str) -> str | None:
     """Return the longest field name that `name` starts with, since field names can contain `__` too."""
     parts = name.split(SEPARATOR)
     prefixes = (SEPARATOR.join(parts[:length]) for length in range(len(parts), 0, -1))
-    return next((prefix for prefix in prefixes if prefix in document_class._fields), None)
+    return next((prefix for prefix in prefixes if prefix in fields_of(document_class)), None)
 
 
-def _related_class(document_class: type[Document], field_name: str, name: str) -> type[Document] | None:
+def _related_class(document_class: DocumentClass, field_name: str, name: str) -> DocumentClass | None:
     """
     Return the class of the documents held by a field.
 
     Returns None if the field holds no document but `name` is valid as an extra field of a dynamic document.
     """
-    field = document_class._fields[field_name]
+    field = fields_of(document_class)[field_name]
     if isinstance(field, ReferenceField | LazyReferenceField | CachedReferenceField | EmbeddedDocumentField):
         return field.document_type
     if isinstance(field, GenericReferenceField | GenericEmbeddedDocumentField):

@@ -22,7 +22,7 @@ conventions this project follows, so your pull request is easy to review and mer
     ```
 
     This creates a virtual environment with the project's Python version and installs all runtime and dev
-    dependencies (`ruff`, `mypy`, `coverage`, `taskipy`).
+    dependencies (`ruff`, `ty`, `mypy`, `coverage`, `taskipy`).
 
 4. **Find or open an issue**: every change should be tied to a tracked issue. Check the
    [issue tracker](https://github.com/mongo-bakery/mongo_bakery/issues) for an existing one that matches what you
@@ -41,7 +41,7 @@ Common tasks are wired up via [taskipy](https://github.com/taskipy/taskipy) in `
 
 ```bash
 uv run task lint       # ruff check
-uv run task typecheck  # mypy mongo_bakery
+uv run task typecheck  # ty check mongo_bakery
 uv run task test       # pytest + coverage, then generate an html coverage report
 uv run task docs       # serve the documentation site locally
 ```
@@ -59,8 +59,10 @@ Run `lint`, `typecheck` and `test` before opening a pull request — these are e
   from the name and signature alone.
 - Imports are sorted by `ruff`'s isort integration (stdlib / third-party / first-party / local, in that order);
   don't sort them by hand.
-- Type hints are required on new and modified code and are enforced by `mypy` in CI
-  (`uv run task typecheck`). Untyped code will fail the build.
+- Type hints are required on new and modified code and are checked by [ty](https://docs.astral.sh/ty/) in CI
+  (`uv run task typecheck`).
+- `tests/test_typing.py` checks the types that projects using the library see, with both `ty` and `mypy`. Extend its
+  example when you change the signature of a public method.
 
 ## Tests
 
