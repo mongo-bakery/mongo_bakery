@@ -18,6 +18,7 @@ from mongoengine import (
     SequenceField,
     signals,
 )
+from mongoengine.base import BaseField
 
 from mongo_bakery.errors import CannotGenerateError
 from mongo_bakery.nested_kwargs import split_nested_kwargs
@@ -40,6 +41,7 @@ class Baker:
         self._saving = True
         self._fill_optional = False
         self._silenced_classes = []
+        self._registered_generators = {}
 
     def mock_dependencies(self, mock_class: list):
         """
@@ -75,6 +77,10 @@ class Baker:
             ValueError: If the provided document_class is not a subclass of mongoengine.Document
                 or mongoengine.EmbeddedDocument, or if there are no values left for a unique field.
         """
+        if self._silenced_classes:
+            # Called by a generator or a default: follow the call that is already in progress.
+            self._check_cycle(document_class)
+            return self._create(document_class, _quantity, kwargs, _fill_optional)
         with self._temporarily(_saving=True):
             return self._create(document_class, _quantity, kwargs, _fill_optional)
 
@@ -105,6 +111,7 @@ class Baker:
         Raises:
             ValueError: In the same cases as `make`.
         """
+        self._check_cycle(document_class)
         with self._temporarily(_saving=False), self._unique_values.preparing():
             return self._create(document_class, _quantity, kwargs, _fill_optional)
 
@@ -132,10 +139,19 @@ class Baker:
 
         Returns:
             Document or list[Document]: The new document.
+        """
+        self._check_cycle(document_class)
+        return self._create(document_class, 1, {}, self._inherited_fill_optional(document_class))
+
+    def _check_cycle(self, document_class: type[Document]) -> None:
+        """
+        Make sure that no document of the given class is being generated, since that would never end.
+
+        Args:
+            document_class: The class of the document about to be created.
 
         Raises:
-            CannotGenerateError: If a document of this class is already being generated, which would
-                never end.
+            CannotGenerateError: If there is a cycle.
         """
         if document_class in self._generation_chain:
             chain_repr = " -> ".join(cls.__name__ for cls in [*self._generation_chain, document_class])
@@ -143,7 +159,6 @@ class Baker:
                 f"Cycle detected while generating mock data for required fields: {chain_repr}. "
                 "Pass an explicit value via kwargs to break the cycle."
             )
-        return self._create(document_class, 1, {}, self._inherited_fill_optional(document_class))
 
     def _inherited_fill_optional(self, document_class: type[Document]) -> bool:
         """Check whether a related document is also filled: only if it is embedded and everything is being filled."""
@@ -472,6 +487,35 @@ class Baker:
         """
         Faker.seed(value)
 
+    def register(self, field_class: type[BaseField], generator: Callable[..., Any]) -> None:
+        """
+        Set the function that generates values for a type of field.
+
+        It replaces the built-in generator, if there is one, and is also used for subclasses of the
+        field that have no closer generator. Declared choices and defaults still take precedence.
+
+        Args:
+            field_class: The MongoEngine field class.
+            generator: A function that receives the field, and optionally the baker, and returns a
+                value. Documents created with `baker.make` inside it are only saved if the document
+                being generated is.
+
+        Raises:
+            ValueError: If `field_class` isn't a field class or `generator` can't be called that way.
+        """
+        if not (inspect.isclass(field_class) and issubclass(field_class, BaseField)):
+            raise ValueError(f"{field_class!r} must be a MongoEngine field class")
+        self._registered_generators[field_class] = _adapt_generator(generator)
+
+    def unregister(self, field_class: type[BaseField]) -> None:
+        """
+        Go back to the built-in generator of a type of field, if it was replaced by `register`.
+
+        Args:
+            field_class: The MongoEngine field class.
+        """
+        self._registered_generators.pop(field_class, None)
+
     def _generate_mock_data(self, field):
         """
         Generate mock data based on the provided field type.
@@ -496,14 +540,18 @@ class Baker:
         """
         Find the generator for a field, falling back to the one of its closest parent class.
 
+        For each class, a generator set with `register` takes precedence over the built-in one.
+
         Args:
             field: The field to generate a value for.
 
         Returns:
-            Callable[..., Any]: The matching `mock_*` function, or `_mock_default` if there is none.
+            Callable[..., Any]: The matching generator, or `_mock_default` if there is none.
         """
         for field_class in type(field).__mro__:
-            generator = getattr(bakery_fields_generators, f"mock_{field_class.__name__}", None)
+            generator = self._registered_generators.get(field_class) or getattr(
+                bakery_fields_generators, f"mock_{field_class.__name__}", None
+            )
             if generator is not None:
                 return generator
         return self._mock_default
@@ -536,6 +584,33 @@ class Baker:
             instance.delete()
         self._created_instances.clear()
         self._unique_values.clear()
+
+
+def _adapt_generator(generator: Callable[..., Any]) -> Callable[..., Any]:
+    """
+    Wrap a generator passed to `Baker.register` so it can always be called with the field and the baker.
+
+    Args:
+        generator: A function that receives the field, or the field and the baker.
+
+    Returns:
+        Callable[..., Any]: A function that receives both.
+
+    Raises:
+        ValueError: If the function can't be called with one or two arguments.
+    """
+    try:
+        signature = inspect.signature(generator)
+        if "baker" not in signature.parameters:
+            try:
+                signature.bind("field")
+                return lambda field, baker: generator(field)
+            except TypeError:
+                pass
+        signature.bind("field", "baker")
+    except (TypeError, ValueError):
+        raise ValueError(f"{generator!r} must be a function that receives (field) or (field, baker)") from None
+    return lambda field, baker: generator(field, baker)
 
 
 baker = Baker()

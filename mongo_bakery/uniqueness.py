@@ -32,6 +32,7 @@ class UniqueValues:
         self._unsaved: list[tuple[type[Document], UsedValues]] = []
         self._still_saved: UsedValues = set()
         self._prepared: UsedValues = set()
+        self._preparing_depth = 0
 
     @contextmanager
     def saving(self, document_class: type[Document]) -> Iterator[UsedValues]:
@@ -64,12 +65,16 @@ class UniqueValues:
         """
         Keep the values passed to `reserve` as used until the block ends.
 
-        They are forgotten afterwards because the documents that hold them are never saved.
+        They are forgotten afterwards because the documents that hold them are never saved. Blocks
+        can be nested, in which case the values are kept until the outermost one ends.
         """
+        self._preparing_depth += 1
         try:
             yield
         finally:
-            self._prepared.clear()
+            self._preparing_depth -= 1
+            if not self._preparing_depth:
+                self._prepared.clear()
 
     def reserve(self, values: UsedValues) -> None:
         """Mark the values of an unsaved document as used until the current `preparing` block ends."""

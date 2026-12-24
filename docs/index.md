@@ -193,7 +193,17 @@ baker.make(Article)
 ```
 
 If the field has its own validation rules, the generated value may not follow them and MongoEngine raises a
-`ValidationError`. In that case, pass the value explicitly.
+`ValidationError`. In that case, pass the value explicitly or register a generator for the field:
+
+```python
+baker.register(SlugField, lambda field: "my-article")
+```
+
+- It can also replace the built-in generator of a MongoEngine field.
+- The function can receive the baker as a second argument, to create other documents with `baker.make`.
+- `choices` and `default` still take precedence.
+- Use `baker.unregister(SlugField)` to undo it. The `baker` fixture does that at the end of each test for the
+  generators registered in it. Register the ones you always need in your `conftest.py`.
 
 ### Embedded and referenced Documents
 
