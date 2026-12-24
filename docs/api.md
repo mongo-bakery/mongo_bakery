@@ -4,6 +4,8 @@
 
 ::: mongo_bakery.bakery_fields_generators
 
+::: mongo_bakery.nested_kwargs
+
 ::: mongo_bakery.sequences
 
 ::: mongo_bakery.uniqueness
