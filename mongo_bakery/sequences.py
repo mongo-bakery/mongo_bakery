@@ -1,4 +1,7 @@
 import datetime
+from collections.abc import Iterator
+
+from mongoengine.queryset.base import BaseQuerySet
 
 
 class Sequence:
@@ -19,3 +22,30 @@ class Sequence:
 
         self._step += self.increment_by
         return result
+
+
+def resolve_value(name, value):
+    """
+    Get the value of a field for one instance, from a value passed to `baker.make`.
+
+    Iterators are advanced and callables are called. QuerySets and file-like objects are values
+    themselves, although they can also be iterated.
+
+    Args:
+        name: The name of the field, used in the error message.
+        value: The value passed for the field.
+
+    Returns:
+        Any: The next item of an iterator, the result of a callable, or else the value itself.
+
+    Raises:
+        ValueError: If an iterator has no values left.
+    """
+    if isinstance(value, BaseQuerySet) or hasattr(value, "read"):
+        return value
+    if isinstance(value, Iterator):
+        try:
+            return next(value)
+        except StopIteration:
+            raise ValueError(f"The iterator passed to {name} ran out of values") from None
+    return value() if callable(value) else value
