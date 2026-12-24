@@ -47,7 +47,8 @@ separate database for the tests.
 ## Usage
 
 `mongo_bakery` fills in a MongoEngine `Document` (or `EmbeddedDocument`) with realistic fake data so you don't have to
-hand-write every field in every test. All the examples below assume:
+hand-write every field in every test. The examples below use this document, and some reuse the documents of previous
+examples:
 
 ```python
 from mongoengine import BooleanField, Document, IntField, StringField
@@ -124,6 +125,26 @@ baker.make(Customer, _fill_optional=["notes"])
 With `True`, the optional fields of embedded documents are also filled, but not the ones of referenced documents.
 Fields that can't be generated, or that would create an endless chain of documents, are left empty.
 
+### Supported fields
+
+`baker.make` generates values for every field of MongoEngine:
+
+- **Text**: `StringField`, `EmailField`, `URLField`
+- **Numbers**: `IntField`, `LongField`, `FloatField`, `DecimalField`, `Decimal128Field`, `SequenceField`
+- **Dates**: `DateTimeField`, `DateField`, `ComplexDateTimeField`
+- **Other values**: `BooleanField`, `EnumField`, `ObjectIdField`, `UUIDField`, `BinaryField`, `DynamicField`
+- **Collections**: `ListField`, `SortedListField`, `EmbeddedDocumentListField`, `DictField`, `MapField`
+- **Related documents**: `EmbeddedDocumentField`, `ReferenceField`, `LazyReferenceField`, `CachedReferenceField`
+- **Related documents of several types**, which need `choices`: `GenericReferenceField`, `GenericLazyReferenceField`,
+  `GenericEmbeddedDocumentField`
+- **Files**: `FileField`, `ImageField`
+- **Geo**: `GeoPointField`, `PointField`, `LineStringField`, `PolygonField`, `MultiPointField`, `MultiLineStringField`,
+  `MultiPolygonField`
+
+`mongomock` can't save a `UUIDField`, unless it is declared with `binary=False`.
+
+For fields of your own, see [Custom fields](#custom-fields).
+
 ### Fields with realistic values
 
 For `StringField`s, `mongo_bakery` checks whether [Faker](https://faker.readthedocs.io/) has a provider method whose
@@ -182,13 +203,17 @@ baker.make(Car).plate  # e.g. "GWJ-6051"
 ```
 
 If no matching value can be generated, `baker.make` raises a `ValueError`. Pass the value explicitly for that field, or
-set a generator with `baker.register`.
+set a generator with `baker.register`. This is always the case for patterns with conditional groups, such as
+`(?(1)b|c)`, and may happen with the ones compiled with `re.VERBOSE`.
 
 ### Files and images
 
 A required `FileField` gets a short text, and a required `ImageField` gets a small PNG image:
 
 ```python
+from mongoengine import FileField
+
+
 class Invoice(Document):
     pdf = FileField(required=True)
 
@@ -276,10 +301,15 @@ Generated data is in American English by default. Call `baker.locale` with the n
 [Faker locale](https://faker.readthedocs.io/en/stable/locales.html) to change it:
 
 ```python
+class Person(Document):
+    name = StringField(required=True)
+    cpf = StringField(required=True)
+
+
 baker.locale("pt_BR")
-customer = baker.make(Customer)
-customer.name  # e.g. "Benício da Cunha"
-customer.cpf   # e.g. "743.802.596-92", from a provider that only exists in this locale
+person = baker.make(Person)
+person.name  # e.g. "Benício da Cunha"
+person.cpf   # e.g. "743.802.596-92", from a provider that only exists in this locale
 ```
 
 The `baker` fixture restores the previous locale at the end of each test. To use the same one in every test, set it in
@@ -317,13 +347,35 @@ baker.register(SlugField, lambda field: "my-article")
 ### Embedded and referenced Documents
 
 `EmbeddedDocumentField` and `ReferenceField` are resolved recursively with `baker.make`, so nested documents are
-created for you as well.
+created for you as well:
+
+```python
+from mongoengine import EmbeddedDocument, EmbeddedDocumentField, ReferenceField
+
+
+class Address(EmbeddedDocument):
+    city = StringField(required=True)
+
+
+class Store(Document):
+    address = EmbeddedDocumentField(Address, required=True)
+
+
+class Sale(Document):
+    customer = ReferenceField(Customer, required=True)
+    store = ReferenceField(Store, required=True)
+
+
+sale = baker.make(Sale)
+sale.store.address.city  # e.g. "Port Jessica"
+```
 
 To set a field of the related document, join both names with `__`. It works at any depth:
 
 ```python
-order = baker.make(Order, customer__name="Ana", customer__address__city="Recife")
-order.customer.name  # "Ana"
+sale = baker.make(Sale, customer__name="Ana", store__address__city="Recife")
+sale.customer.name       # "Ana"
+sale.store.address.city  # "Recife"
 ```
 
 The related document is created even if the field is optional. Lists aren't supported, and generic fields need exactly
@@ -339,13 +391,13 @@ When several tests need the same combination of values, give it a name:
 ```python
 from mongo_bakery import Recipe
 
-vip_customer = Recipe(Customer, vip=True, loyalty_points=1000)
+vip_customer = Recipe(Customer, newsletter_opt_in=True, loyalty_points=1000)
 
 vip_customer.make()
 vip_customer.make(name="Ana", _quantity=3)
 vip_customer.prepare()
 
-baker.make(Order, customer=vip_customer.make)  # as the value of a field
+baker.make(Sale, customer=vip_customer.make)  # as the value of a field
 ```
 
 Recipes are optional, and you don't need one for each Document. Prefer `baker.make` when the values matter to a single

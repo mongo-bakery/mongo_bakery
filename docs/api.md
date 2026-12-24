@@ -1,23 +1,27 @@
 # API Reference
 
-::: mongo_bakery.bakery
+Import everything from `mongo_bakery`, except the exceptions:
 
-::: mongo_bakery.bakery_fields_generators
+```python
+from mongo_bakery import Baker, Recipe, baker
+from mongo_bakery.errors import CannotGenerateError
+```
 
-::: mongo_bakery.documents
+- `baker` is the instance of `Baker` to use in your tests. In `pytest`, prefer the fixture with the same name.
+- `Baker` is the type of both, useful for annotations.
 
-::: mongo_bakery.errors
+::: mongo_bakery.bakery.Baker
 
-::: mongo_bakery.files
+::: mongo_bakery.recipes.Recipe
 
-::: mongo_bakery.nested_kwargs
+## The `baker` fixture
 
-::: mongo_bakery.patterns
+::: mongo_bakery.pytest_plugin.baker
 
-::: mongo_bakery.recipes
+## Exceptions
 
-::: mongo_bakery.sequences
+Both are subclasses of `ValueError`.
 
-::: mongo_bakery.uniqueness
+::: mongo_bakery.errors.CannotGenerateError
 
-::: mongo_bakery.pytest_plugin
+::: mongo_bakery.errors.GridFSNotEnabledError

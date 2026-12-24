@@ -23,7 +23,7 @@ conventions this project follows, so your pull request is easy to review and mer
     ```
 
     This creates a virtual environment with the project's Python version and installs all runtime and dev
-    dependencies (`ruff`, `ty`, `mypy`, `coverage`).
+    dependencies (`ruff`, `ty`, `mypy`, `coverage`, `pillow`).
 
 4. **Find or open an issue**: every change should be tied to a tracked issue. Check the
    [issue tracker](https://github.com/mongo-bakery/mongo_bakery/issues) for an existing one that matches what you
@@ -33,7 +33,7 @@ conventions this project follows, so your pull request is easy to review and mer
 5. **Create a branch** for your change, named after the issue you're resolving:
 
     ```bash
-    git switch -c mongo_bakery-<issue-number>
+    git switch -c issue-<issue-number>
     ```
 
 ## Development workflow

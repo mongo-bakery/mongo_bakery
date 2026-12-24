@@ -1,8 +1,11 @@
+import ast
 import re
 import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
+import mongoengine
 import pytest
 
 ROOT = Path(__file__).parent.parent
@@ -50,6 +53,68 @@ def run_tests(project):
         cwd=project,
         timeout=60,
     )
+
+
+def with_checks(code):
+    """Turn each expression followed by its value in a comment, such as `len(customers)  # 5`, into an assertion."""
+    lines = code.splitlines()
+    for statement in ast.parse(code).body:
+        comment = lines[statement.end_lineno - 1][statement.end_col_offset :].strip()
+        if not isinstance(statement, ast.Expr) or not comment.startswith("#"):
+            continue
+        try:
+            value = ast.literal_eval(comment.removeprefix("#").strip().removeprefix("always "))
+        except (SyntaxError, ValueError):
+            continue  # a description, such as `# e.g. "Ana"`
+        expression = ast.get_source_segment(code, statement.value)
+        lines[statement.lineno - 1 : statement.end_lineno] = [f"assert ({expression}) == {value!r}"]
+        lines[statement.lineno : statement.lineno] = [""] * (statement.end_lineno - statement.lineno)
+    return "\n".join(lines)
+
+
+@pytest.mark.parametrize("page", PAGES)
+def test_documented_examples_work(tmp_path, page):
+    """
+    Test every Python example of the usage guide, in order, in a new project (issue #118).
+
+    The ones about `my_app` need more files and have their own test.
+
+    Asserts:
+    - They run without errors, and give the values shown in their comments.
+    """
+    usage = (ROOT / page).read_text().partition("## Usage\n")[2]
+    examples = [code for code in re.findall(r"```python\n(.*?)```", usage, re.DOTALL) if "my_app" not in code]
+    assert len(examples) > 20
+    body = "\n".join(with_checks(code) for code in examples)
+    assert body.count("assert (") > 8
+
+    (tmp_path / "conftest.py").write_text(code_blocks(page, CONNECTION_SECTION)[0])
+    (tmp_path / "test_guide.py").write_text("def test_guide():\n" + textwrap.indent(body, "    "))
+    result = run_tests(tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_every_supported_field_is_documented():
+    """
+    Test the list of supported fields against the ones MongoEngine has (issue #118).
+
+    Asserts:
+    - Every field is listed, except the base class of the geo fields.
+    """
+    section = (ROOT / "README.md").read_text().partition("### Supported fields\n")[2].partition("\n### ")[0]
+    listed = set(re.findall(r"`(\w+Field)`", section))
+    assert listed == {name for name in mongoengine.fields.__all__ if name.endswith("Field")} - {"GeoJsonBaseField"}
+
+
+def test_links_to_repository_files_are_absolute():
+    """
+    Test that links to files work outside GitHub, since the README is also the PyPI page (issue #118).
+
+    Asserts:
+    - Every link is a full URL or goes to a section of the page.
+    """
+    links = re.findall(r"\]\(([^)]+)\)", (ROOT / "README.md").read_text())
+    assert [link for link in links if not link.startswith(("http", "#"))] == []
 
 
 @pytest.mark.parametrize("page", PAGES)
