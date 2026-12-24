@@ -2,7 +2,7 @@ import importlib
 import inspect
 import re
 import sys
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterator
 from contextlib import ExitStack, contextmanager
 from datetime import date, datetime, timedelta
 from typing import Any
@@ -19,6 +19,7 @@ from mongoengine import (
     signals,
 )
 
+from mongo_bakery.errors import CannotGenerateError
 from mongo_bakery.nested_kwargs import split_nested_kwargs
 from mongo_bakery.sequences import Sequence
 from mongo_bakery.uniqueness import UniqueValues, index_members, is_unique
@@ -37,6 +38,8 @@ class Baker:
         self._generation_chain = []
         self._unique_values = UniqueValues()
         self._saving = True
+        self._fill_optional = False
+        self._silenced_classes = []
 
     def mock_dependencies(self, mock_class: list):
         """
@@ -48,7 +51,11 @@ class Baker:
         self._dependencies_to_patch = mock_class
 
     def make(
-        self, document_class: type[Document], _quantity: int = 1, **kwargs: dict[Any, Any]
+        self,
+        document_class: type[Document],
+        _quantity: int = 1,
+        _fill_optional: bool | Collection[str] = False,
+        **kwargs: Any,
     ) -> Document | list[Document]:
         """
         Creates and saves one or more instances of a MongoEngine document.
@@ -56,6 +63,8 @@ class Baker:
         Args:
             document_class (type[Document]): The MongoEngine document class to instantiate.
             _quantity (int, optional): The number of instances to create. Defaults to 1.
+            _fill_optional (bool or collection of str, optional): Which optional fields to fill: all of
+                them, none, or the ones with the given names. Defaults to none.
             **kwargs: Additional field values to set on the document instances.
 
         Returns:
@@ -66,10 +75,16 @@ class Baker:
             ValueError: If the provided document_class is not a subclass of mongoengine.Document
                 or mongoengine.EmbeddedDocument, or if there are no values left for a unique field.
         """
-        with self._saving_mode(True):
-            return self._create(document_class, _quantity, kwargs)
+        with self._temporarily(_saving=True):
+            return self._create(document_class, _quantity, kwargs, _fill_optional)
 
-    def prepare(self, document_class: type[Document], _quantity: int = 1, **kwargs: Any) -> Document | list[Document]:
+    def prepare(
+        self,
+        document_class: type[Document],
+        _quantity: int = 1,
+        _fill_optional: bool | Collection[str] = False,
+        **kwargs: Any,
+    ) -> Document | list[Document]:
         """
         Creates one or more instances of a MongoEngine document without saving them.
 
@@ -79,6 +94,8 @@ class Baker:
         Args:
             document_class (type[Document]): The MongoEngine document class to instantiate.
             _quantity (int, optional): The number of instances to create. Defaults to 1.
+            _fill_optional (bool or collection of str, optional): Which optional fields to fill: all of
+                them, none, or the ones with the given names. Defaults to none.
             **kwargs: Additional field values to set on the document instances.
 
         Returns:
@@ -88,23 +105,23 @@ class Baker:
         Raises:
             ValueError: In the same cases as `make`.
         """
-        with self._saving_mode(False), self._unique_values.preparing():
-            return self._create(document_class, _quantity, kwargs)
+        with self._temporarily(_saving=False), self._unique_values.preparing():
+            return self._create(document_class, _quantity, kwargs, _fill_optional)
 
     @contextmanager
-    def _saving_mode(self, saving: bool) -> Iterator[None]:
+    def _temporarily(self, **attributes: Any) -> Iterator[None]:
         """
-        Set whether documents are saved for the duration of the block.
+        Change attributes of the baker for the duration of the block.
 
         Args:
-            saving: Whether the documents created in the block, and the ones they reference, are saved.
+            **attributes: The attributes to change and their values.
         """
-        previous = self._saving
-        self._saving = saving
+        previous = {name: getattr(self, name) for name in attributes}
+        vars(self).update(attributes)
         try:
             yield
         finally:
-            self._saving = previous
+            vars(self).update(previous)
 
     def _create_related(self, document_class: type[Document]) -> Document | list[Document]:
         """
@@ -117,18 +134,27 @@ class Baker:
             Document or list[Document]: The new document.
 
         Raises:
-            ValueError: If a document of this class is already being generated, which would never end.
+            CannotGenerateError: If a document of this class is already being generated, which would
+                never end.
         """
         if document_class in self._generation_chain:
             chain_repr = " -> ".join(cls.__name__ for cls in [*self._generation_chain, document_class])
-            raise ValueError(
+            raise CannotGenerateError(
                 f"Cycle detected while generating mock data for required fields: {chain_repr}. "
                 "Pass an explicit value via kwargs to break the cycle."
             )
-        return self._create(document_class, 1, {})
+        return self._create(document_class, 1, {}, self._inherited_fill_optional(document_class))
+
+    def _inherited_fill_optional(self, document_class: type[Document]) -> bool:
+        """Check whether a related document is also filled: only if it is embedded and everything is being filled."""
+        return self._fill_optional is True and issubclass(document_class, EmbeddedDocument)
 
     def _create(
-        self, document_class: type[Document], quantity: int, kwargs: dict[str, Any]
+        self,
+        document_class: type[Document],
+        quantity: int,
+        kwargs: dict[str, Any],
+        fill_optional: bool | Collection[str],
     ) -> Document | list[Document]:
         """
         Create the instances for `make` and `prepare`.
@@ -137,6 +163,7 @@ class Baker:
             document_class: The document class to instantiate.
             quantity: The number of instances to create.
             kwargs: Explicit field values.
+            fill_optional: Which optional fields to fill.
 
         Returns:
             Document or list[Document]: A single instance if `quantity` is 1, otherwise a list.
@@ -144,9 +171,19 @@ class Baker:
         if not (issubclass(document_class, Document) or issubclass(document_class, EmbeddedDocument)):
             raise ValueError("The document must be a subclass of mongoengine.Document or mongoengine.EmbeddedDocument")
 
+        if isinstance(fill_optional, str):
+            raise ValueError("_fill_optional must be a bool or a list of field names")
+        if not isinstance(fill_optional, bool):
+            unknown = [name for name in fill_optional if name not in document_class._fields]
+            if unknown:
+                raise ValueError(f"_fill_optional: {document_class.__name__} has no field named {', '.join(unknown)}")
         own_kwargs, nested_kwargs = split_nested_kwargs(document_class, kwargs)
 
-        with self._tracking(document_class), self._signals_disabled(document_class):
+        with (
+            self._temporarily(_fill_optional=fill_optional),
+            self._tracking(document_class),
+            self._signals_disabled(document_class),
+        ):
             patch_dependencies = self._build_dependency_patches(document_class)
 
             instances = []
@@ -215,13 +252,15 @@ class Baker:
             document_class: The document class whose `post_save` signal should be silenced.
         """
         # A nested document of the same class must leave the signal disabled for the outer one.
-        already_disabled = self._generation_chain.count(document_class) > 1
+        already_disabled = document_class in self._silenced_classes
         has_post_save = hasattr(document_class, "post_save") and not already_disabled
+        self._silenced_classes.append(document_class)
         if has_post_save:
             signals.post_save.disconnect(document_class.post_save, sender=document_class)
         try:
             yield
         finally:
+            self._silenced_classes.pop()
             if has_post_save:
                 signals.post_save.connect(document_class.post_save, sender=document_class)
 
@@ -260,7 +299,8 @@ class Baker:
         Resolve constructor kwargs for a single instance of `document_class`.
 
         For each required field not already covered by `kwargs`, uses the field's declared default
-        if it has one, otherwise generates mock data. `kwargs` are then overlaid on top, and any
+        if it has one, otherwise generates mock data. Optional fields are treated in the same way if
+        they were requested through `_fill_optional`. `kwargs` are then overlaid on top, and any
         resulting `Sequence` values are resolved to their next value. Finally, repeated values of
         unique fields are replaced.
 
@@ -280,9 +320,11 @@ class Baker:
                 continue
             if field_name in nested_kwargs:
                 related_class, related_kwargs = nested_kwargs[field_name]
-                instance_data[field_name] = self._create(related_class, 1, related_kwargs)
+                instance_data[field_name] = self._create(
+                    related_class, 1, related_kwargs, self._inherited_fill_optional(related_class)
+                )
                 continue
-            if not field.required or isinstance(field, SequenceField):
+            if not (field.required or self._is_optional_wanted(field)) or isinstance(field, SequenceField):
                 # MongoEngine numbers a SequenceField by itself when the document is created.
                 continue
 
@@ -292,7 +334,15 @@ class Baker:
                     instance_data[field_name] = default_value
                     continue
 
-            instance_data[field_name] = self._generate_mock_data(field)
+            if field.required:
+                instance_data[field_name] = self._generate_mock_data(field)
+            else:
+                try:
+                    instance_data[field_name] = self._generate_optional(field)
+                except CannotGenerateError:
+                    if self._fill_optional is not True:
+                        raise
+                    continue
             generated.add(field_name)
 
         instance_data.update(kwargs)
@@ -304,6 +354,40 @@ class Baker:
             explicit = {*kwargs, *nested_kwargs}
             self._replace_repeated_unique_values(document_class, instance_data, generated, explicit)
         return instance_data
+
+    def _is_optional_wanted(self, field: Any) -> bool:
+        """Check whether `_fill_optional` includes a field, leaving out the ones managed by MongoEngine."""
+        if isinstance(self._fill_optional, bool):
+            return self._fill_optional and field.db_field not in ("_id", "_cls")
+        return field.name in self._fill_optional
+
+    def _generate_optional(self, field: Any) -> Any:
+        """
+        Generate a value for an optional field requested through `_fill_optional`.
+
+        A field requested by name can hold a document of a type that is already being generated.
+        That adds a single level, because the optional fields of the new document aren't filled.
+
+        Args:
+            field: The field to generate a value for.
+
+        Returns:
+            Any: Mock data appropriate for the field.
+
+        Raises:
+            CannotGenerateError: If there is no way to generate a value. The documents created in the
+                attempt are deleted.
+        """
+        chain = self._generation_chain if self._fill_optional is True else []
+        already_created = len(self._created_instances)
+        try:
+            with self._temporarily(_generation_chain=chain):
+                return self._generate_mock_data(field)
+        except CannotGenerateError:
+            for instance in self._created_instances[already_created:]:
+                instance.delete()
+            del self._created_instances[already_created:]
+            raise
 
     def _replace_repeated_unique_values(
         self, document_class: type[Document], instance_data: dict[str, Any], generated: set[str], explicit: set[str]
@@ -439,7 +523,7 @@ class Baker:
 
     def _mock_default(self, field):
         """When there is no match for the field type."""
-        raise ValueError(f"No mock defined for field type: {type(field).__name__}")
+        raise CannotGenerateError(f"No mock defined for field type: {type(field).__name__}")
 
     def cleanup(self):
         """
