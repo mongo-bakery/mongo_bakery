@@ -15,14 +15,15 @@ conventions this project follows, so your pull request is easy to review and mer
     ```
 
 3. **Install dependencies**. This project uses [uv](https://docs.astral.sh/uv/) to manage the virtual environment
-   and dependencies, so it's a prerequisite.
+   and dependencies, so it's a prerequisite. The commands below also need `make`, which on Windows has to be installed
+   separately or used through WSL.
 
     ```bash
-    uv sync
+    make install
     ```
 
     This creates a virtual environment with the project's Python version and installs all runtime and dev
-    dependencies (`ruff`, `ty`, `mypy`, `coverage`, `taskipy`).
+    dependencies (`ruff`, `ty`, `mypy`, `coverage`).
 
 4. **Find or open an issue**: every change should be tied to a tracked issue. Check the
    [issue tracker](https://github.com/mongo-bakery/mongo_bakery/issues) for an existing one that matches what you
@@ -37,17 +38,19 @@ conventions this project follows, so your pull request is easy to review and mer
 
 ## Development workflow
 
-Common tasks are wired up via [taskipy](https://github.com/taskipy/taskipy) in `pyproject.toml`:
+Common tasks are in the `Makefile`. Run `make` to list all of them. The ones you will use the most are:
 
 ```bash
-uv run task lint       # ruff check
-uv run task typecheck  # ty check mongo_bakery
-uv run task test       # pytest + coverage, then generate an html coverage report
-uv run task docs       # serve the documentation site locally
+make test                   # run the tests
+make test ARGS="-k regex"   # run some of the tests
+make fix                    # fix what ruff can fix by itself
+make docs                   # serve the documentation site locally
+make check                  # run every check
 ```
 
-Run `lint`, `typecheck` and `test` before opening a pull request — these are the checks run in CI
-(`.github/workflows/ci.yml`).
+Run `make check` before opening a pull request, or `make -j check` to run the checks in parallel. It runs `lint`,
+`typecheck`, `coverage`, `test-oldest` (Python 3.11 with `pytest` 7.0.0) and `docs-build`. CI runs the linters and the
+tests (`.github/workflows/ci.yml`), but only builds the documentation after the merge.
 
 Development uses Python 3.14, set in `.python-version`, but the library supports Python 3.11 and later. CI runs the tests
 on each version from 3.11 to 3.14, with `pytest` 7, 8 and 9. To run them on another version locally, without changing
@@ -61,14 +64,14 @@ uv run --isolated --python 3.11 pytest
 
 - Linting is done with [ruff](https://docs.astral.sh/ruff/); the enabled rule sets are defined in
   `[tool.ruff.lint]` in `pyproject.toml` (bandit, bugbear, comprehensions, simplify, isort, pycodestyle, pyflakes,
-  pydocstyle, pyupgrade). Run `uv run task lint` and fix anything it reports.
+  pydocstyle, pyupgrade). Run `make lint` and fix anything it reports.
 - Docstrings follow the [Google convention](https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings).
   They aren't mandatory for every function (`D1` rules are disabled), but add one whenever the *why* isn't obvious
   from the name and signature alone.
 - Imports are sorted by `ruff`'s isort integration (stdlib / third-party / first-party / local, in that order);
   don't sort them by hand.
 - Type hints are required on new and modified code and are checked by [ty](https://docs.astral.sh/ty/) in CI
-  (`uv run task typecheck`).
+  (`make typecheck`).
 - `tests/test_typing.py` checks the types that projects using the library see, with both `ty` and `mypy`. Extend its
   example when you change the signature of a public method.
 
@@ -116,8 +119,7 @@ Common types used in this repo: `feat`, `fix`, `refactor`, `chore`, `ci`, `docs`
    description so the issue is closed automatically when the PR is merged.
 4. Give the PR a title following the same Conventional Commits format as commit messages — it's used as the
    squash-merge commit message.
-5. Make sure `uv run task lint`, `uv run task typecheck` and `uv run task test` all pass locally; CI runs the same
-   three checks.
+5. Make sure `make check` passes locally.
 6. Be ready to address review feedback — a maintainer will review your PR before merging.
 
 ## Reporting bugs and requesting features
