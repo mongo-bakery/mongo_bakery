@@ -1,7 +1,90 @@
+import math
+from decimal import Decimal
+from typing import Any
+
 from bson import ObjectId
 from faker import Faker
 
 faker = Faker()
+
+EMAIL_SUFFIX = "@a.co"
+
+
+def _value_range(field: Any, low: Any, high: Any) -> tuple[Any, Any]:
+    """
+    Combine a default range with the `min_value` and `max_value` declared on the field.
+
+    A single declared limit only narrows the default range. If it falls outside of that range, the
+    whole range is shifted to start (or end) at the limit.
+
+    Args:
+        field: The field whose limits should be respected.
+        low: The default lower bound. Declared limits are converted to its type, keeping
+            their exact value: `Decimal("0.1")` is smaller than the float `0.1`.
+        high: The default upper bound.
+
+    Returns:
+        tuple[Any, Any]: The lower and upper bounds, both inclusive.
+    """
+    convert = type(low)
+    span = high - low
+    min_value = None if field.min_value is None else convert(field.min_value)
+    max_value = None if field.max_value is None else convert(field.max_value)
+
+    if min_value is not None and max_value is not None:
+        return min_value, max_value
+    if min_value is not None:
+        return (max(low, min_value), high) if min_value < high else (min_value, min_value + span)
+    if max_value is not None:
+        return (low, min(high, max_value)) if max_value > low else (max_value - span, max_value)
+    return low, high
+
+
+def _random_decimal(field: Any, low: str, high: str, precision: int) -> Decimal:
+    """
+    Pick a random decimal with `precision` places inside the field's limits.
+
+    The value is drawn as a whole number of the smallest unit, so rounding can't push it past a limit.
+
+    Args:
+        field: The field whose limits should be respected.
+        low: The default lower bound.
+        high: The default upper bound.
+        precision: The number of decimal places.
+
+    Returns:
+        Decimal: A value inside the field's limits.
+    """
+    min_value, max_value = _value_range(field, Decimal(low), Decimal(high))
+    units = faker.random_int(
+        min=math.ceil(min_value.scaleb(precision)),
+        max=math.floor(max_value.scaleb(precision)),
+    )
+    return Decimal(units).scaleb(-precision)
+
+
+def _fits_length(field: Any, value: Any) -> bool:
+    """Check whether `value` satisfies the `min_length` and `max_length` declared on the field."""
+    if field.min_length is None and field.max_length is None:
+        return True
+    return len(value) >= (field.min_length or 0) and (field.max_length is None or len(value) <= field.max_length)
+
+
+def _random_text(field: Any, suffix: str = "") -> str:
+    """
+    Generate random letters, followed by `suffix`, with a total length inside the field's limits.
+
+    Args:
+        field: The field whose `min_length` and `max_length` should be respected.
+        suffix: A fixed ending, counted in the total length.
+
+    Returns:
+        str: The generated text.
+    """
+    shortest = max(field.min_length or 0, len(suffix) + 1)
+    longest = shortest + 10 if field.max_length is None else min(field.max_length, shortest + 10)
+    length = faker.random_int(min=min(shortest, longest), max=longest)
+    return faker.pystr(max_chars=length - len(suffix)).lower() + suffix
 
 
 def mock_DateField(field):
@@ -9,11 +92,12 @@ def mock_DateField(field):
 
 
 def mock_DecimalField(field):
-    return faker.pydecimal(left_digits=5, right_digits=field.precision, positive=True)
+    return _random_decimal(field, "0.01", "99999", field.precision)
 
 
 def mock_EmailField(field):
-    return faker.email()
+    value = faker.email()
+    return value if _fits_length(field, value) else _random_text(field, suffix=EMAIL_SUFFIX)
 
 
 def mock_URLField(field):
@@ -31,18 +115,21 @@ def mock_StringField(field):
             value = getattr(faker, field.name)()
         except TypeError:
             value = faker.word()
-    return value
+    if not _fits_length(field, value):
+        value = faker.word()
+    return value if _fits_length(field, value) else _random_text(field)
 
 
 def mock_IntField(field):
-    return faker.random_int(min=0, max=100)
+    return int(_random_decimal(field, "0", "100", precision=0))
 
 
 mock_LongField = mock_IntField
 
 
 def mock_FloatField(field):
-    return faker.pyfloat(min_value=0.1, max_value=1000)
+    low, high = _value_range(field, 0.1, 1000.0)
+    return min(max(faker.random.uniform(low, high), low), high)
 
 
 def mock_BooleanField(field):
@@ -54,9 +141,10 @@ def mock_DateTimeField(field):
 
 
 def mock_ListField(field, baker):
+    size = 2 if field.max_length is None else min(2, field.max_length)
     if field.field is None:
-        return [faker.word() for _ in range(2)]
-    return [baker._generate_mock_data(field.field) for _ in range(2)]
+        return [faker.word() for _ in range(size)]
+    return [baker._generate_mock_data(field.field) for _ in range(size)]
 
 
 def mock_EmbeddedDocumentListField(field, baker):
