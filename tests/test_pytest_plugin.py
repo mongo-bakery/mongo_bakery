@@ -2,7 +2,7 @@ import pytest
 
 from mongo_bakery import baker
 from mongo_bakery.pytest_plugin import baker as baker_fixture
-from tests.test_mongo_bakery_basics import DocumentToTest
+from tests.documents import DocumentToTest
 
 
 def test_baker_fixture_yields_the_shared_baker_instance():
