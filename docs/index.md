@@ -101,6 +101,24 @@ order = baker.make(Order)
 order.status in ["pending", "shipped", "delivered"]  # always True
 ```
 
+### Fields with limits
+
+Values are generated inside the limits declared on the field: `min_value` and `max_value` for numbers, `min_length`
+and `max_length` for strings and emails, and `max_length` for lists:
+
+```python
+class Coupon(Document):
+    code = StringField(required=True, max_length=8)
+    discount = IntField(required=True, min_value=5, max_value=50)
+
+
+coupon = baker.make(Coupon)
+len(coupon.code) <= 8       # always True
+5 <= coupon.discount <= 50  # always True
+```
+
+`regex` is not supported yet, so pass a value explicitly for fields that declare it.
+
 ### Reproducible data with `baker.seed`
 
 Call `baker.seed(value)` to seed Faker's random generator, so `baker.make` produces the same mock data across runs

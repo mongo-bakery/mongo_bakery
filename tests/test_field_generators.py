@@ -9,6 +9,7 @@ from mongoengine import (
     Document,
     EmailField,
     EmbeddedDocumentListField,
+    FloatField,
     GenericReferenceField,
     IntField,
     LazyReferenceField,
@@ -368,3 +369,79 @@ def test_mock_generators_name_their_second_parameter_baker():
         assert params in (("field",), ("field", "baker")), (
             f"{name} has parameters {params}; expected ('field',) or ('field', 'baker')"
         )
+
+
+@pytest.mark.parametrize(
+    "field",
+    [
+        pytest.param(IntField(required=True, min_value=200, max_value=300), id="int-range"),
+        pytest.param(IntField(required=True, min_value=200), id="int-min-above-default-range"),
+        pytest.param(IntField(required=True, max_value=-5), id="int-max-below-default-range"),
+        pytest.param(IntField(required=True, min_value=7, max_value=7), id="int-single-value"),
+        pytest.param(LongField(required=True, min_value=2**40), id="long-min"),
+        pytest.param(FloatField(required=True, max_value=1), id="float-max"),
+        pytest.param(FloatField(required=True, min_value=5000), id="float-min-above-default-range"),
+        pytest.param(FloatField(required=True, min_value=1.5, max_value=1.5), id="float-single-value"),
+        pytest.param(DecimalField(required=True, max_value=10), id="decimal-max"),
+        pytest.param(DecimalField(required=True, min_value=200000), id="decimal-min-above-default-range"),
+        pytest.param(DecimalField(required=True, min_value=0.1, max_value=0.2), id="decimal-float-limits"),
+        pytest.param(DecimalField(required=True, min_value=1.5, max_value=3.5, precision=0), id="decimal-no-places"),
+        pytest.param(StringField(required=True, max_length=3), id="string-max"),
+        pytest.param(StringField(required=True, min_length=20), id="string-min"),
+        pytest.param(StringField(required=True, min_length=8, max_length=8), id="string-exact"),
+        pytest.param(EmailField(required=True, max_length=12), id="email-max"),
+        pytest.param(EmailField(required=True, min_length=60), id="email-min"),
+        pytest.param(ListField(IntField(), required=True, max_length=1), id="list-max"),
+        pytest.param(ListField(IntField(min_value=200), required=True), id="list-inner-field-min"),
+    ],
+)
+def test_make_respects_field_limits(baker, field):
+    """
+    Test that `baker.make` keeps generated values inside the limits declared on the field (issue #80).
+
+    MongoEngine validates the limits on save, so a value outside of them raises `ValidationError`.
+    Several instances are created because a random value can be inside the limits by chance.
+
+    Asserts:
+    - Every instance is saved without raising.
+    """
+    document_class = type("LimitedDocument", (Document,), {"value": field, "meta": {"collection": "test_documents"}})
+
+    assert len(baker.make(document_class, _quantity=50)) == 50
+
+
+def test_make_replaces_faker_provider_value_that_exceeds_max_length(baker):
+    """
+    Test that a Faker value picked by field name is replaced when it doesn't fit `max_length` (issue #80).
+
+    `company` is a Faker provider, and its values are usually longer than 5 characters.
+
+    Asserts:
+    - Every value has between 1 and 5 characters.
+    """
+
+    class ShortCompanyDocument(Document):
+        company = StringField(required=True, max_length=5)
+        meta = {"collection": "test_documents"}
+
+    instances = baker.make(ShortCompanyDocument, _quantity=50)
+    assert all(1 <= len(instance.company) <= 5 for instance in instances)
+
+
+def test_make_keeps_default_ranges_when_limits_allow_them(baker):
+    """
+    Test that limits wider than the default ranges don't change what is generated (issue #80).
+
+    Asserts:
+    - The int stays in the default 0 to 100 range when only a looser limit is declared.
+    - The list keeps its default of 2 items when `max_length` allows more.
+    """
+
+    class LooseLimitsDocument(Document):
+        age = IntField(required=True, max_value=100000)
+        tags = ListField(StringField(), required=True, max_length=10)
+        meta = {"collection": "test_documents"}
+
+    instances = baker.make(LooseLimitsDocument, _quantity=50)
+    assert all(0 <= instance.age <= 100 for instance in instances)
+    assert all(len(instance.tags) == 2 for instance in instances)
