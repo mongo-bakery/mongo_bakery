@@ -10,6 +10,8 @@
 
 ::: mongo_bakery.nested_kwargs
 
+::: mongo_bakery.patterns
+
 ::: mongo_bakery.recipes
 
 ::: mongo_bakery.sequences

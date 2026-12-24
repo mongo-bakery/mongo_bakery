@@ -19,6 +19,8 @@ applications that rely on MongoDB as their primary database.
 uv add mongo-bakery
 ```
 
+Python 3.11 or later is required.
+
 ### Running tests without a MongoDB server
 
 `baker.make` saves documents, so MongoEngine must be connected to a database. To use an in-memory one, provided by
@@ -167,7 +169,18 @@ len(coupon.code) <= 8       # always True
 5 <= coupon.discount <= 50  # always True
 ```
 
-`regex` is not supported yet, so pass a value explicitly for fields that declare it.
+Strings and emails also match the `regex` of the field:
+
+```python
+class Car(Document):
+    plate = StringField(required=True, regex=r"^[A-Z]{3}-\d{4}$")
+
+
+baker.make(Car).plate  # e.g. "GWJ-6051"
+```
+
+If no matching value can be generated, `baker.make` raises a `ValueError`. Pass the value explicitly for that field, or
+set a generator with `baker.register`.
 
 ### Unique fields
 
