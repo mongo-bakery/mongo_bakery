@@ -3,6 +3,7 @@ import contextlib
 import mongoengine
 import mongomock
 import pytest
+from mongomock.gridfs import enable_gridfs_integration
 
 MEMORY_LIMIT = 2 * 1024**3
 
@@ -26,6 +27,7 @@ limit_memory()
 
 @pytest.fixture(scope="session", autouse=True)
 def mock_mongo_connection():
+    enable_gridfs_integration()
     mongoengine.connect(
         "testdb",
          host="mongodb://localhost",

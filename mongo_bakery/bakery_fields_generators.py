@@ -1,3 +1,4 @@
+import io
 import math
 from decimal import Decimal
 from typing import Any
@@ -8,6 +9,7 @@ from mongoengine import ValidationError
 from mongoengine.base import get_document
 
 from mongo_bakery.errors import CannotGenerateError
+from mongo_bakery.files import explaining_gridfs_errors
 from mongo_bakery.patterns import text_matching
 from mongo_bakery.uniqueness import is_unique
 
@@ -234,6 +236,39 @@ def mock_DictField(field):
 
 def mock_MapField(field, baker):
     return {faker.word(): baker._generate_mock_data(field.field) for _ in range(2)}
+
+
+def _can_write_file(field: Any, baker: Any) -> bool:
+    """
+    Check whether a file should be generated: `prepare` leaves it empty, because assigning one writes to GridFS.
+
+    Raises:
+        CannotGenerateError: If the field is inside a list or map, or if GridFS isn't available.
+    """
+    if field.name is None:
+        # MongoEngine only stores plain content assigned directly to a field.
+        raise CannotGenerateError(f"No mock defined for {type(field).__name__} inside another field")
+    if not baker._saving:
+        return False
+    with explaining_gridfs_errors():
+        return field.get_proxy_obj(key=field.name, instance=None).fs is not None
+
+
+def mock_FileField(field, baker):
+    return faker.sentence().encode() if _can_write_file(field, baker) else None
+
+
+def mock_ImageField(field, baker):
+    if not _can_write_file(field, baker):
+        return None
+    # MongoEngine requires Pillow to declare an ImageField, so it is only installed if there is one.
+    from PIL import Image
+
+    content = io.BytesIO()
+    color = tuple(faker.random_int(0, 255) for _ in range(3))
+    Image.new("RGB", (100, 100), color).save(content, format="PNG")
+    content.seek(0)
+    return content
 
 
 def mock_ObjectIdField(field):

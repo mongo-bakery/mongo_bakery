@@ -22,6 +22,7 @@ from mongoengine.base import BaseField
 from mongo_bakery import bakery_fields_generators
 from mongo_bakery.documents import DocumentClass, DocumentType, fields_of
 from mongo_bakery.errors import CannotGenerateError
+from mongo_bakery.files import CreatedFiles, explaining_gridfs_errors
 from mongo_bakery.nested_kwargs import split_nested_kwargs
 from mongo_bakery.sequences import Sequence, resolve_value
 from mongo_bakery.uniqueness import UniqueValues, index_members, is_unique
@@ -34,6 +35,7 @@ class Baker:
     def __init__(self, mock_class: list[str] | None = None) -> None:
         self.mock_dependencies([] if mock_class is None else mock_class)
         self._created_instances = []
+        self._created_files = CreatedFiles()
         self._generation_chain = []
         self._unique_values = UniqueValues()
         self._saving = True
@@ -255,7 +257,7 @@ class Baker:
 
                 for _ in range(quantity):
                     if issubclass(document_class, EmbeddedDocument):
-                        instance = document_class(**self._build_instance_data(document_class, own_kwargs, nested_kwargs))
+                        instance = self._instantiate(document_class, own_kwargs, nested_kwargs)
                     else:
                         instance = self._create_document(document_class, own_kwargs, nested_kwargs)
                     instances.append(instance)
@@ -279,13 +281,31 @@ class Baker:
             Document: The new document.
         """
         with self._unique_values.saving(document_class) as unique_values:
-            instance = document_class(**self._build_instance_data(document_class, kwargs, nested_kwargs))
+            instance = self._instantiate(document_class, kwargs, nested_kwargs)
             if self._saving:
                 instance.save()
                 self._created_instances.append(instance)
                 self._unique_values.confirm(unique_values, instance)
             else:
                 self._unique_values.reserve(unique_values)
+        return instance
+
+    def _instantiate(self, document_class: type[Any], kwargs: dict[str, Any], nested_kwargs: dict[str, Any]) -> Any:
+        """
+        Build an instance, saved or not, and remember the files that MongoEngine writes for it.
+
+        Args:
+            document_class: The document class to instantiate.
+            kwargs: Explicit field values.
+            nested_kwargs: Explicit values for related documents, as returned by `split_nested_kwargs`.
+
+        Returns:
+            Any: The new instance of `document_class`.
+        """
+        data = self._build_instance_data(document_class, kwargs, nested_kwargs)
+        with explaining_gridfs_errors():
+            instance = document_class(**data)
+        self._created_files.track(instance, data)
         return instance
 
     @contextmanager
@@ -439,11 +459,12 @@ class Baker:
             Any: Mock data appropriate for the field.
 
         Raises:
-            CannotGenerateError: If there is no way to generate a value. The documents created in the
-                attempt are deleted.
+            CannotGenerateError: If there is no way to generate a value. The documents and files
+                created in the attempt are deleted.
         """
         chain = self._generation_chain if self._fill_optional is True else []
         already_created = len(self._created_instances)
+        already_written = len(self._created_files)
         try:
             with self._temporarily(_generation_chain=chain):
                 return self._generate_mock_data(field)
@@ -451,6 +472,7 @@ class Baker:
             for instance in self._created_instances[already_created:]:
                 instance.delete()
             del self._created_instances[already_created:]
+            self._created_files.delete(start=already_written)
             raise
 
     def _replace_repeated_unique_values(
@@ -641,13 +663,18 @@ class Baker:
 
     def cleanup(self) -> None:
         """
-        Delete all created instances.
+        Delete all created instances, and the files written to GridFS while creating them.
 
-        This method iterates over all instances stored in the `_created_instances`
-        list, calls their `delete` method to remove them, and then clears the list.
+        Files passed to `prepare` are included, since MongoEngine writes them even though the document
+        isn't saved.
+
+        Raises:
+            GridFSNotEnabledError: If a document has a file field and `mongomock` doesn't support it yet.
         """
-        for instance in self._created_instances:
-            instance.delete()
+        with explaining_gridfs_errors():
+            for instance in self._created_instances:
+                instance.delete()
+            self._created_files.delete()
         self._created_instances.clear()
         self._unique_values.clear()
 

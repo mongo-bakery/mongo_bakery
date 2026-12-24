@@ -30,10 +30,12 @@ Python 3.11 or later is required.
 import mongoengine
 import mongomock
 import pytest
+from mongomock.gridfs import enable_gridfs_integration
 
 
 @pytest.fixture(scope="session", autouse=True)
 def mongo_connection():
+    enable_gridfs_integration()  # only needed for FileField and ImageField
     mongoengine.connect("test", mongo_client_class=mongomock.MongoClient, uuidRepresentation="standard")
     yield
     mongoengine.disconnect()
@@ -181,6 +183,26 @@ baker.make(Car).plate  # e.g. "GWJ-6051"
 
 If no matching value can be generated, `baker.make` raises a `ValueError`. Pass the value explicitly for that field, or
 set a generator with `baker.register`.
+
+### Files and images
+
+A required `FileField` gets a short text, and a required `ImageField` gets a small PNG image:
+
+```python
+class Invoice(Document):
+    pdf = FileField(required=True)
+
+
+baker.make(Invoice).pdf.read()              # some generated text
+baker.make(Invoice, pdf=b"...").pdf.read()  # b"..."
+```
+
+- MongoEngine stores the content in GridFS as soon as it is assigned, before the document is saved. For this reason,
+  `baker.prepare` leaves these fields empty, unless you pass the content.
+- `baker.cleanup()` also deletes these files, including the ones in embedded documents.
+- With `mongomock`, call `enable_gridfs_integration()` before connecting, as shown in
+  [Running tests without a MongoDB server](#running-tests-without-a-mongodb-server).
+- Files inside a `ListField` or `MapField` are not generated.
 
 ### Unique fields
 
