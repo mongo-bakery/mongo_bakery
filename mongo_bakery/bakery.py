@@ -19,6 +19,7 @@ from mongoengine import (
     signals,
 )
 
+from mongo_bakery.nested_kwargs import split_nested_kwargs
 from mongo_bakery.sequences import Sequence
 from mongo_bakery.uniqueness import UniqueValues, index_members, is_unique
 
@@ -106,7 +107,24 @@ class Baker:
             self._saving = previous
 
     def _create_related(self, document_class: type[Document]) -> Document | list[Document]:
-        """Create a document for a field of the one being generated, saving it only if that one is saved."""
+        """
+        Create a document for a field of the one being generated, saving it only if that one is saved.
+
+        Args:
+            document_class: The class of the related document.
+
+        Returns:
+            Document or list[Document]: The new document.
+
+        Raises:
+            ValueError: If a document of this class is already being generated, which would never end.
+        """
+        if document_class in self._generation_chain:
+            chain_repr = " -> ".join(cls.__name__ for cls in [*self._generation_chain, document_class])
+            raise ValueError(
+                f"Cycle detected while generating mock data for required fields: {chain_repr}. "
+                "Pass an explicit value via kwargs to break the cycle."
+            )
         return self._create(document_class, 1, {})
 
     def _create(
@@ -126,12 +144,7 @@ class Baker:
         if not (issubclass(document_class, Document) or issubclass(document_class, EmbeddedDocument)):
             raise ValueError("The document must be a subclass of mongoengine.Document or mongoengine.EmbeddedDocument")
 
-        if document_class in self._generation_chain:
-            chain_repr = " -> ".join(cls.__name__ for cls in [*self._generation_chain, document_class])
-            raise ValueError(
-                f"Cycle detected while generating mock data for required fields: {chain_repr}. "
-                "Pass an explicit value via kwargs to break the cycle."
-            )
+        own_kwargs, nested_kwargs = split_nested_kwargs(document_class, kwargs)
 
         with self._tracking(document_class), self._signals_disabled(document_class):
             patch_dependencies = self._build_dependency_patches(document_class)
@@ -143,14 +156,16 @@ class Baker:
 
                 for _ in range(quantity):
                     if issubclass(document_class, EmbeddedDocument):
-                        instance = document_class(**self._build_instance_data(document_class, kwargs))
+                        instance = document_class(**self._build_instance_data(document_class, own_kwargs, nested_kwargs))
                     else:
-                        instance = self._create_document(document_class, kwargs)
+                        instance = self._create_document(document_class, own_kwargs, nested_kwargs)
                     instances.append(instance)
 
             return instances if quantity > 1 else instances[0]
 
-    def _create_document(self, document_class: type[Document], kwargs: dict[Any, Any]) -> Document:
+    def _create_document(
+        self, document_class: type[Document], kwargs: dict[str, Any], nested_kwargs: dict[str, Any]
+    ) -> Document:
         """
         Create a single document and, unless it is only being prepared, save it.
 
@@ -159,12 +174,13 @@ class Baker:
         Args:
             document_class: The document class to instantiate.
             kwargs: Explicit field values passed to `make`.
+            nested_kwargs: Explicit values for related documents, as returned by `split_nested_kwargs`.
 
         Returns:
             Document: The new document.
         """
         with self._unique_values.saving(document_class) as unique_values:
-            instance = document_class(**self._build_instance_data(document_class, kwargs))
+            instance = document_class(**self._build_instance_data(document_class, kwargs, nested_kwargs))
             if self._saving:
                 instance.save()
                 self._created_instances.append(instance)
@@ -178,8 +194,8 @@ class Baker:
         """
         Track `document_class` as in-progress for the duration of the block.
 
-        `make` consults `_generation_chain` before entering this context to detect reference
-        cycles, so the class must be popped again even if the block raises.
+        `_create_related` consults `_generation_chain` to detect reference cycles, so the class must
+        be popped again even if the block raises.
 
         Args:
             document_class: The document class to add to `_generation_chain` for the block's duration.
@@ -198,7 +214,9 @@ class Baker:
         Args:
             document_class: The document class whose `post_save` signal should be silenced.
         """
-        has_post_save = hasattr(document_class, "post_save")
+        # A nested document of the same class must leave the signal disabled for the outer one.
+        already_disabled = self._generation_chain.count(document_class) > 1
+        has_post_save = hasattr(document_class, "post_save") and not already_disabled
         if has_post_save:
             signals.post_save.disconnect(document_class.post_save, sender=document_class)
         try:
@@ -235,7 +253,9 @@ class Baker:
 
         return patch_dependencies
 
-    def _build_instance_data(self, document_class: type[Document], kwargs: dict[Any, Any]) -> dict[str, Any]:
+    def _build_instance_data(
+        self, document_class: type[Document], kwargs: dict[str, Any], nested_kwargs: dict[str, Any]
+    ) -> dict[str, Any]:
         """
         Resolve constructor kwargs for a single instance of `document_class`.
 
@@ -247,6 +267,8 @@ class Baker:
         Args:
             document_class: The document class whose fields should be resolved.
             kwargs: Explicit field values passed to `make`, which take precedence over defaults/mocks.
+            nested_kwargs: Explicit values for related documents, which are created even if the field
+                is optional or has a default.
 
         Returns:
             dict[str, Any]: Field values ready to pass to `document_class(**instance_data)`.
@@ -255,6 +277,10 @@ class Baker:
         generated = set()
         for field_name, field in document_class._fields.items():
             if field_name in kwargs or field_name == "id":
+                continue
+            if field_name in nested_kwargs:
+                related_class, related_kwargs = nested_kwargs[field_name]
+                instance_data[field_name] = self._create(related_class, 1, related_kwargs)
                 continue
             if not field.required or isinstance(field, SequenceField):
                 # MongoEngine numbers a SequenceField by itself when the document is created.
@@ -275,7 +301,8 @@ class Baker:
                 instance_data[field_name] = value()
 
         if self._unique_values.tracks(document_class):
-            self._replace_repeated_unique_values(document_class, instance_data, generated, explicit=set(kwargs))
+            explicit = {*kwargs, *nested_kwargs}
+            self._replace_repeated_unique_values(document_class, instance_data, generated, explicit)
         return instance_data
 
     def _replace_repeated_unique_values(

@@ -190,6 +190,16 @@ If the field has its own validation rules, the generated value may not follow th
 `EmbeddedDocumentField` and `ReferenceField` are resolved recursively with `baker.make`, so nested documents are
 created for you as well.
 
+To set a field of the related document, join both names with `__`. It works at any depth:
+
+```python
+order = baker.make(Order, customer__name="Ana", customer__address__city="Recife")
+order.customer.name  # "Ana"
+```
+
+The related document is created even if the field is optional. Lists aren't supported, and generic fields need exactly
+one type in their `choices`.
+
 A `GenericReferenceField`, `GenericLazyReferenceField` or `GenericEmbeddedDocumentField` needs `choices`, so
 `baker.make` can pick one of the allowed types. Without it, pass the document explicitly.
 
