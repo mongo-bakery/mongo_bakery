@@ -10,7 +10,15 @@ from unittest.mock import MagicMock, patch
 
 from faker import Faker
 from faker.generator import SeedType
-from mongoengine import Document, EmbeddedDocument, StringField, signals
+from mongoengine import (
+    Document,
+    EmbeddedDocument,
+    GenericEmbeddedDocumentField,
+    GenericReferenceField,
+    SequenceField,
+    StringField,
+    signals,
+)
 
 from mongo_bakery.sequences import Sequence
 from mongo_bakery.uniqueness import UniqueValues, index_members, is_unique
@@ -185,7 +193,8 @@ class Baker:
         for field_name, field in document_class._fields.items():
             if field_name in kwargs or field_name == "id":
                 continue
-            if not field.required:
+            if not field.required or isinstance(field, SequenceField):
+                # MongoEngine numbers a SequenceField by itself when the document is created.
                 continue
 
             if field.default is not None:
@@ -299,7 +308,8 @@ class Baker:
             Any: Mock data appropriate for the given field type.
 
         """
-        if field.choices:
+        # The choices of a generic field are document types, not values.
+        if field.choices and not isinstance(field, GenericReferenceField | GenericEmbeddedDocumentField):
             return self._mock_choice(field)
 
         field_type = type(field).__name__
