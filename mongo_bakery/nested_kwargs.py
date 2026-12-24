@@ -52,6 +52,29 @@ def split_nested_kwargs(
     return own, nested
 
 
+def split_path(document_class: type[Document], name: str) -> list[str]:
+    """
+    List the fields a kwarg goes through, such as `["customer", "name"]` for `customer__name`.
+
+    Args:
+        document_class: The document class that receives the kwarg.
+        name: The name of the kwarg.
+
+    Returns:
+        list[str]: The name of the field in each document. What isn't a nested value is kept whole.
+
+    Raises:
+        ValueError: If a nested value can't be applied to its field.
+    """
+    field_name = _find_field_name(document_class, name)
+    if field_name is None or field_name == name:
+        return [name]
+    related_class = _related_class(document_class, field_name, name)
+    if related_class is None:
+        return [name]
+    return [field_name, *split_path(related_class, name[len(field_name + SEPARATOR) :])]
+
+
 def _find_field_name(document_class: type[Document], name: str) -> str | None:
     """Return the longest field name that `name` starts with, since field names can contain `__` too."""
     parts = name.split(SEPARATOR)

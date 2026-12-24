@@ -8,6 +8,8 @@
 
 ::: mongo_bakery.nested_kwargs
 
+::: mongo_bakery.recipes
+
 ::: mongo_bakery.sequences
 
 ::: mongo_bakery.uniqueness
