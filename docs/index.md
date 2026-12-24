@@ -154,6 +154,9 @@ customer = baker.make(Customer)  # always the same field values for this seed
 `EmbeddedDocumentField` and `ReferenceField` are resolved recursively with `baker.make`, so nested documents are
 created for you as well.
 
+A `GenericReferenceField`, `GenericLazyReferenceField` or `GenericEmbeddedDocumentField` needs `choices`, so
+`baker.make` can pick one of the allowed types. Without it, pass the document explicitly.
+
 ### Cleaning up
 
 `baker.make` keeps track of every instance it saved. Call `baker.cleanup()` (e.g. in a test teardown/fixture) to

@@ -4,6 +4,7 @@ from typing import Any
 
 from bson import ObjectId
 from faker import Faker
+from mongoengine.base import get_document
 
 from mongo_bakery.uniqueness import is_unique
 
@@ -89,12 +90,49 @@ def _random_text(field: Any, suffix: str = "") -> str:
     return faker.pystr(max_chars=length - len(suffix)).lower() + suffix
 
 
+def _random_point(west: float = -179, east: float = 178) -> list[float]:
+    """
+    Pick a random `[longitude, latitude]` pair.
+
+    The default range leaves room for shapes to extend 1 degree to the north and to the east.
+
+    Args:
+        west: The lowest longitude.
+        east: The highest longitude.
+
+    Returns:
+        list[float]: The coordinates, in the order used by MongoDB.
+    """
+    return [round(faker.random.uniform(west, east), 6), round(faker.random.uniform(-89, 88), 6)]
+
+
+def _random_line() -> list[list[float]]:
+    """Generate a short line, so that its two points are never equal or on opposite sides of the globe."""
+    longitude, latitude = _random_point()
+    length = faker.random.uniform(0.01, 1)
+    return [[longitude, latitude], [round(longitude + length, 6), round(latitude + length, 6)]]
+
+
+def _random_polygon(west: float = -179, east: float = 178) -> list[list[list[float]]]:
+    """Generate a small closed square whose lower left corner is between two longitudes."""
+    left, bottom = _random_point(west, east)
+    size = faker.random.uniform(0.01, 1)
+    right, top = round(left + size, 6), round(bottom + size, 6)
+    return [[[left, bottom], [right, bottom], [right, top], [left, top], [left, bottom]]]
+
+
 def mock_DateField(field):
     return faker.date_this_decade()
 
 
 def mock_DecimalField(field):
     return _random_decimal(field, "0.01", "99999", field.precision)
+
+
+def mock_Decimal128Field(field):
+    limits = [Decimal(str(limit)) for limit in (field.min_value, field.max_value) if limit is not None]
+    places = [-int(limit.as_tuple().exponent) for limit in limits]
+    return _random_decimal(field, "0.01", "99999", precision=max([2, *places]))
 
 
 def mock_EmailField(field):
@@ -144,11 +182,25 @@ def mock_DateTimeField(field):
     return faker.date_time_this_decade()
 
 
+mock_ComplexDateTimeField = mock_DateTimeField
+
+
+def mock_BinaryField(field):
+    return faker.binary(length=16 if field.max_bytes is None else min(16, field.max_bytes))
+
+
+def mock_DynamicField(field):
+    return faker.word()
+
+
 def mock_ListField(field, baker):
     size = 2 if field.max_length is None else min(2, field.max_length)
     if field.field is None:
         return [faker.word() for _ in range(size)]
     return [baker._generate_mock_data(field.field) for _ in range(size)]
+
+
+mock_SortedListField = mock_ListField
 
 
 def mock_EmbeddedDocumentListField(field, baker):
@@ -173,10 +225,49 @@ def mock_ReferenceField(field, baker):
 
 mock_EmbeddedDocumentField = mock_ReferenceField
 mock_LazyReferenceField = mock_ReferenceField
+mock_CachedReferenceField = mock_ReferenceField
 
 
 def mock_GenericReferenceField(field, baker):
-    raise ValueError(
-        "GenericReferenceField has no fixed document_type to mock automatically; "
-        "pass an explicit value via baker.make(..., <field_name>=<document_instance>)."
-    )
+    if not field.choices:
+        raise ValueError(
+            f"{type(field).__name__} has no fixed document_type to mock automatically; "
+            "declare its choices or pass an explicit value via baker.make(..., <field_name>=<document_instance>)."
+        )
+    document_types = [get_document(choice) if isinstance(choice, str) else choice for choice in field.choices]
+    # Prefer types that aren't being generated already, since those would be a cycle.
+    acyclic_types = [
+        document_type for document_type in document_types if document_type not in baker._generation_chain
+    ]
+    return baker.make(faker.random_element(acyclic_types or document_types))
+
+
+mock_GenericLazyReferenceField = mock_GenericReferenceField
+mock_GenericEmbeddedDocumentField = mock_GenericReferenceField
+
+
+def mock_GeoPointField(field):
+    return _random_point()
+
+
+mock_PointField = mock_GeoPointField
+
+
+def mock_LineStringField(field):
+    return _random_line()
+
+
+mock_MultiPointField = mock_LineStringField
+
+
+def mock_MultiLineStringField(field):
+    return [_random_line() for _ in range(2)]
+
+
+def mock_PolygonField(field):
+    return _random_polygon()
+
+
+def mock_MultiPolygonField(field):
+    # One polygon on each side of the prime meridian, so they never overlap.
+    return [_random_polygon(west=-179, east=-2), _random_polygon(west=1, east=178)]
