@@ -22,7 +22,7 @@ from mongoengine.base import BaseField
 
 from mongo_bakery.errors import CannotGenerateError
 from mongo_bakery.nested_kwargs import split_nested_kwargs
-from mongo_bakery.sequences import Sequence
+from mongo_bakery.sequences import Sequence, resolve_value
 from mongo_bakery.uniqueness import UniqueValues, index_members, is_unique
 
 MAX_UNIQUE_ATTEMPTS = 10_000
@@ -67,7 +67,8 @@ class Baker:
             _quantity (int, optional): The number of instances to create. Defaults to 1.
             _fill_optional (bool or collection of str, optional): Which optional fields to fill: all of
                 them, none, or the ones with the given names. Defaults to none.
-            **kwargs: Additional field values to set on the document instances.
+            **kwargs: Additional field values to set on the document instances. Callables are
+                called, and iterators advanced, once per instance.
 
         Returns:
             Document or list[Document]: A single document instance if _quantity is 1,
@@ -75,7 +76,8 @@ class Baker:
 
         Raises:
             ValueError: If the provided document_class is not a subclass of mongoengine.Document
-                or mongoengine.EmbeddedDocument, or if there are no values left for a unique field.
+                or mongoengine.EmbeddedDocument, if there are no values left for a unique field,
+                or if an iterator passed as a value runs out.
         """
         if self._silenced_classes:
             # Called by a generator or a default: follow the call that is already in progress.
@@ -315,9 +317,9 @@ class Baker:
 
         For each required field not already covered by `kwargs`, uses the field's declared default
         if it has one, otherwise generates mock data. Optional fields are treated in the same way if
-        they were requested through `_fill_optional`. `kwargs` are then overlaid on top, and any
-        resulting `Sequence` values are resolved to their next value. Finally, repeated values of
-        unique fields are replaced.
+        they were requested through `_fill_optional`. `kwargs` are then overlaid on top, and their
+        callables and iterators are resolved to the value of this instance. Finally, repeated values
+        of unique fields are replaced.
 
         Args:
             document_class: The document class whose fields should be resolved.
@@ -361,9 +363,11 @@ class Baker:
             generated.add(field_name)
 
         instance_data.update(kwargs)
-        for field_name, value in instance_data.items():
-            if isinstance(value, Sequence):
-                instance_data[field_name] = value()
+        # An explicit function may create a document of any type, including the one being generated.
+        with self._temporarily(_generation_chain=[]):
+            for field_name, value in instance_data.items():
+                if field_name in kwargs or isinstance(value, Sequence):
+                    instance_data[field_name] = resolve_value(field_name, value)
 
         if self._unique_values.tracks(document_class):
             explicit = {*kwargs, *nested_kwargs}

@@ -191,6 +191,24 @@ customers = baker.make(Customer, loyalty_points=baker.seq(0, increment_by=10, st
 [customer.loyalty_points for customer in customers]  # [100, 110, 120]
 ```
 
+### Functions and iterators as values
+
+Pass a function or an iterator to get a different value on each instance. Functions are called without arguments, and
+iterators advance one position:
+
+```python
+from itertools import cycle
+from random import randint
+
+customers = baker.make(Customer, loyalty_points=lambda: randint(1, 10), _quantity=3)
+orders = baker.make(Order, status=cycle(["pending", "shipped"]), _quantity=4)
+```
+
+- Lists, tuples, dictionaries, QuerySets and open files are assigned as they are.
+- The same rule applies to list fields, so a generator gives one item to each instance. To assign all of its items,
+  use `list(...)`.
+- If an iterator runs out before every instance is created, `baker.make` raises a `ValueError`.
+
 ### Reproducible data with `baker.seed`
 
 Call `baker.seed(value)` to seed Faker's random generator, so `baker.make` produces the same mock data across runs
