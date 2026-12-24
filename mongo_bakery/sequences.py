@@ -1,5 +1,6 @@
 import datetime
 from collections.abc import Iterator
+from typing import Any
 
 from mongoengine.queryset.base import BaseQuerySet
 
@@ -24,7 +25,7 @@ class Sequence:
         return result
 
 
-def resolve_value(name, value):
+def resolve_value(name: str, value: Any) -> Any:
     """
     Get the value of a field for one instance, from a value passed to `baker.make`.
 
