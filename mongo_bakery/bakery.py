@@ -32,6 +32,13 @@ MAX_REALISTIC_ATTEMPTS = 100
 
 
 class Baker:
+    """
+    Creates MongoEngine documents filled with fake data, and deletes them afterwards.
+
+    Use the shared instance, `mongo_bakery.baker`, or the `baker` fixture of `pytest`, which also calls
+    `cleanup` at the end of each test.
+    """
+
     def __init__(self, mock_class: list[str] | None = None) -> None:
         self.mock_dependencies([] if mock_class is None else mock_class)
         self._created_instances = []
