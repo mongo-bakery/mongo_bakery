@@ -119,6 +119,26 @@ len(coupon.code) <= 8       # always True
 
 `regex` is not supported yet, so pass a value explicitly for fields that declare it.
 
+### Unique fields
+
+Generated values are never repeated for fields declared with `unique=True`, `unique_with` or `primary_key=True`:
+
+```python
+class Product(Document):
+    number = IntField(required=True, unique=True)
+
+
+products = baker.make(Product, _quantity=50)
+len({product.number for product in products})  # always 50
+```
+
+- Values you pass explicitly are kept as they are, and generated ones avoid them.
+- If the field declares a `default`, only the first document gets it.
+- When there are no values left (e.g. a third document with a unique `BooleanField`), `baker.make` raises a
+  `ValueError`.
+- Only documents created with `baker.make` are taken into account. Values of documents saved in any other way may be
+  repeated.
+
 ### Reproducible data with `baker.seed`
 
 Call `baker.seed(value)` to seed Faker's random generator, so `baker.make` produces the same mock data across runs
