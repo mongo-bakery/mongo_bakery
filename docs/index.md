@@ -57,6 +57,8 @@ customers = baker.make(Customer, _quantity=5)
 len(customers)  # 5
 ```
 
+A `_quantity` that isn't an integer greater than 0 raises a `ValueError`.
+
 ### Creating documents without saving them
 
 `baker.prepare` takes the same arguments as `baker.make`, but doesn't save anything. Use it for tests that only need

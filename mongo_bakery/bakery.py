@@ -92,8 +92,8 @@ class Baker:
 
         Raises:
             ValueError: If the provided document_class is not a subclass of mongoengine.Document
-                or mongoengine.EmbeddedDocument, if there are no values left for a unique field,
-                or if an iterator passed as a value runs out.
+                or mongoengine.EmbeddedDocument, if _quantity isn't an integer greater than 0, if
+                there are no values left for a unique field, or if an iterator passed as a value runs out.
         """
         if self._silenced_classes:
             # Called by a generator or a default: follow the call that is already in progress.
@@ -222,6 +222,8 @@ class Baker:
         if not (issubclass(document_class, Document) or issubclass(document_class, EmbeddedDocument)):
             raise ValueError("The document must be a subclass of mongoengine.Document or mongoengine.EmbeddedDocument")
 
+        if not isinstance(quantity, int) or quantity < 1:
+            raise ValueError(f"_quantity must be an integer greater than 0, got {quantity!r}")
         if isinstance(fill_optional, str):
             raise ValueError("_fill_optional must be a bool or a list of field names")
         if not isinstance(fill_optional, bool):
