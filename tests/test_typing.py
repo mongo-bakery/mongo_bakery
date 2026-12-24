@@ -49,7 +49,7 @@ def recipes() -> None:
 
 
 def test_other_methods(baker: Baker) -> None:
-    baker.mock_dependencies([Customer])
+    baker.mock_dependencies(["send_email"])
     baker.seed(1)
     baker.locale("pt_BR")
     baker.register(StringField, lambda field: "a")

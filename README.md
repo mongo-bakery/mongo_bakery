@@ -329,6 +329,44 @@ test, so they stay visible in it.
 - An embedded document passed to the recipe is shared by every document created, so changing it in one test affects the
   others. Use `address__city="Recife"` or `address=lambda: Address(city="Recife")` instead.
 
+### Mocking dependencies with `baker.mock_dependencies`
+
+Documents may use something that tests must not reach, such as a function that sends emails:
+
+```python
+# my_app/models.py
+from mongoengine import Document, EmailField
+
+from my_app.notifications import send_welcome_email
+
+
+class Customer(Document):
+    email = EmailField(required=True)
+
+    def save(self, *args, **kwargs):
+        super().save(*args, **kwargs)
+        send_welcome_email(self.email)
+        return self
+```
+
+Pass its name to `baker.mock_dependencies`, as it appears in the module of the document, to replace it with a mock while
+the baker creates documents:
+
+```python
+from my_app.models import Customer
+
+
+def test_customer_is_created(baker):
+    baker.mock_dependencies(["send_welcome_email"])
+    customer = baker.make(Customer)  # no email is sent
+    assert customer.pk
+```
+
+- Only `baker.make` and `baker.prepare` use the mock. Calling `customer.save()` afterwards calls the real function. To
+  mock it in the rest of the test, use `unittest.mock.patch`.
+- Each call replaces the previous list, and `baker.mock_dependencies([])` turns it off. The `baker` fixture does that at
+  the end of each test, going back to the list set in your `conftest.py`, if any.
+
 ### Type checking
 
 The library ships type information, so editors and type checkers know the class of the documents:

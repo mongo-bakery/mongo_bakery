@@ -1,15 +1,35 @@
 import importlib.util
 import sys
 import types
-from unittest.mock import ANY, patch
+from unittest.mock import ANY, MagicMock, patch
 
-from mongoengine import Document
+import pytest
+from mongoengine import Document, StringField
 
 from mongo_bakery import (
     baker,
     bakery as bakery_module,
 )
+from mongo_bakery.bakery import Baker
+from mongo_bakery.pytest_plugin import baker as baker_fixture
 from tests.documents import DocumentToTest
+
+
+def notify(document):
+    """Stand in for an external service, which must not be called by the tests."""
+    raise RuntimeError("the real function was called")
+
+
+class NotifyingDocument(Document):
+    """A document that uses a dependency of its module when it is saved."""
+
+    name = StringField(required=True)
+
+    meta = {"collection": "dependencies_notifying"}
+
+    def save(self, *args, **kwargs):
+        notify(self)
+        return super().save(*args, **kwargs)
 
 
 def test_mock_dependencies():
@@ -207,3 +227,55 @@ def test_make_skips_dependency_patching_when_source_unavailable():
     finally:
         del sys.modules[module_name]
         baker.mock_dependencies([])
+
+
+def test_baker_fixture_undoes_mocked_dependencies_of_the_test():
+    """
+    Test that the `baker` fixture isolates the dependencies mocked in each test (issue #94).
+
+    Asserts:
+    - The ones mocked before the test are used in it and restored afterwards.
+    """
+    shared_baker = baker
+    shared_baker.mock_dependencies(["notify"])
+    try:
+        fixture = baker_fixture.__wrapped__()
+        next(fixture).mock_dependencies([])
+        with pytest.raises(RuntimeError, match="the real function was called"):
+            shared_baker.make(NotifyingDocument)
+        next(fixture, None)
+
+        assert shared_baker.make(NotifyingDocument).pk
+    finally:
+        shared_baker.mock_dependencies([])
+        shared_baker.cleanup()
+
+
+def test_dependencies_are_only_mocked_while_the_document_is_created(baker):
+    """
+    Test that code outside `baker.make` uses the real dependency (issue #94).
+
+    Asserts:
+    - Saving the document again calls the real function.
+    """
+    baker.mock_dependencies(["notify"])
+    document = baker.make(NotifyingDocument)
+    assert not isinstance(notify, MagicMock)
+    with pytest.raises(RuntimeError, match="the real function was called"):
+        document.save()
+
+
+@pytest.mark.parametrize("names", [[notify], [NotifyingDocument, "notify"], "notify", None, 1])
+@pytest.mark.parametrize("configure", [Baker, lambda names: Baker().mock_dependencies(names)], ids=["init", "method"])
+def test_mock_dependencies_rejects_anything_but_names(configure, names):
+    """
+    Test that passing the dependency itself, or a single name, is reported (issue #94).
+
+    Asserts:
+    - A `ValueError` explaining what is expected is raised, except for `Baker(None)`, the default.
+    """
+    if configure is Baker and names is None:
+        assert Baker(None)._dependencies_to_patch == []
+        return
+    with pytest.raises(ValueError, match="mock_dependencies expects a list of names"):
+        configure(names)

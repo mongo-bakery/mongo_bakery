@@ -31,8 +31,8 @@ MAX_REALISTIC_ATTEMPTS = 100
 
 
 class Baker:
-    def __init__(self, mock_class: list[Any] | None = None) -> None:
-        self._dependencies_to_patch = mock_class or []
+    def __init__(self, mock_class: list[str] | None = None) -> None:
+        self.mock_dependencies([] if mock_class is None else mock_class)
         self._created_instances = []
         self._generation_chain = []
         self._unique_values = UniqueValues()
@@ -41,14 +41,23 @@ class Baker:
         self._silenced_classes = []
         self._registered_generators = {}
 
-    def mock_dependencies(self, mock_class: list[Any]) -> None:
+    def mock_dependencies(self, mock_class: list[str]) -> None:
         """
-        Mocks the specified dependencies for testing purposes.
+        Replace dependencies of the documents with mocks while `make` and `prepare` create them.
+
+        Each call replaces the previous list, so an empty one turns this off. Names that the module of
+        a document doesn't use are ignored for that document.
 
         Args:
-            mock_class (list): A list of classes or modules to be mocked.
+            mock_class: The names of the functions, classes or modules to mock, as they appear in the
+                module where the document is defined.
+
+        Raises:
+            ValueError: If it isn't a list of names.
         """
-        self._dependencies_to_patch = mock_class
+        if not isinstance(mock_class, list | tuple | set) or not all(isinstance(name, str) for name in mock_class):
+            raise ValueError(f"mock_dependencies expects a list of names, such as ['send_email'], got {mock_class!r}")
+        self._dependencies_to_patch = list(mock_class)
 
     @overload
     def make(
