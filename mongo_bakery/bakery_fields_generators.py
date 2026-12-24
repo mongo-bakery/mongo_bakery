@@ -5,6 +5,8 @@ from typing import Any
 from bson import ObjectId
 from faker import Faker
 
+from mongo_bakery.uniqueness import is_unique
+
 faker = Faker()
 
 EMAIL_SUFFIX = "@a.co"
@@ -121,7 +123,9 @@ def mock_StringField(field):
 
 
 def mock_IntField(field):
-    return int(_random_decimal(field, "0", "100", precision=0))
+    has_limits = field.min_value is not None or field.max_value is not None
+    high = "1000000" if is_unique(field) and not has_limits else "100"
+    return int(_random_decimal(field, "0", high, precision=0))
 
 
 mock_LongField = mock_IntField

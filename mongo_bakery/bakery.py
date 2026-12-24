@@ -10,9 +10,13 @@ from unittest.mock import MagicMock, patch
 
 from faker import Faker
 from faker.generator import SeedType
-from mongoengine import Document, EmbeddedDocument, signals
+from mongoengine import Document, EmbeddedDocument, StringField, signals
 
 from mongo_bakery.sequences import Sequence
+from mongo_bakery.uniqueness import UniqueValues, index_members, is_unique
+
+MAX_UNIQUE_ATTEMPTS = 10_000
+MAX_REALISTIC_ATTEMPTS = 100
 
 faker = Faker()
 bakery_fields_generators = importlib.import_module("mongo_bakery.bakery_fields_generators")
@@ -23,6 +27,7 @@ class Baker:
         self._dependencies_to_patch = mock_class or []
         self._created_instances = []
         self._generation_chain = []
+        self._unique_values = UniqueValues()
 
     def mock_dependencies(self, mock_class: list):
         """
@@ -50,7 +55,7 @@ class Baker:
 
         Raises:
             ValueError: If the provided document_class is not a subclass of mongoengine.Document
-                or mongoengine.EmbeddedDocument.
+                or mongoengine.EmbeddedDocument, or if there are no values left for a unique field.
         """
         if not (issubclass(document_class, Document) or issubclass(document_class, EmbeddedDocument)):
             raise ValueError("The document must be a subclass of mongoengine.Document or mongoengine.EmbeddedDocument")
@@ -71,14 +76,31 @@ class Baker:
                     stack.enter_context(mock)
 
                 for _ in range(_quantity):
-                    instance_data = self._build_instance_data(document_class, kwargs)
-                    instance = document_class(**instance_data)
-                    if not issubclass(document_class, EmbeddedDocument):
-                        instance.save()
-                        self._created_instances.append(instance)
+                    if issubclass(document_class, EmbeddedDocument):
+                        instance = document_class(**self._build_instance_data(document_class, kwargs))
+                    else:
+                        instance = self._make_and_save(document_class, kwargs)
                     instances.append(instance)
 
             return instances if _quantity > 1 else instances[0]
+
+    def _make_and_save(self, document_class: type[Document], kwargs: dict[Any, Any]) -> Document:
+        """
+        Create and save a single document, remembering it for `cleanup` and its unique values.
+
+        Args:
+            document_class: The document class to instantiate.
+            kwargs: Explicit field values passed to `make`.
+
+        Returns:
+            Document: The saved document.
+        """
+        with self._unique_values.saving(document_class) as unique_values:
+            instance = document_class(**self._build_instance_data(document_class, kwargs))
+            instance.save()
+            self._created_instances.append(instance)
+            self._unique_values.confirm(unique_values, instance)
+        return instance
 
     @contextmanager
     def _tracking(self, document_class: type[Document]) -> Iterator[None]:
@@ -148,7 +170,8 @@ class Baker:
 
         For each required field not already covered by `kwargs`, uses the field's declared default
         if it has one, otherwise generates mock data. `kwargs` are then overlaid on top, and any
-        resulting `Sequence` values are resolved to their next value.
+        resulting `Sequence` values are resolved to their next value. Finally, repeated values of
+        unique fields are replaced.
 
         Args:
             document_class: The document class whose fields should be resolved.
@@ -158,6 +181,7 @@ class Baker:
             dict[str, Any]: Field values ready to pass to `document_class(**instance_data)`.
         """
         instance_data = {}
+        generated = set()
         for field_name, field in document_class._fields.items():
             if field_name in kwargs or field_name == "id":
                 continue
@@ -171,13 +195,66 @@ class Baker:
                     continue
 
             instance_data[field_name] = self._generate_mock_data(field)
+            generated.add(field_name)
 
         instance_data.update(kwargs)
         for field_name, value in instance_data.items():
             if isinstance(value, Sequence):
                 instance_data[field_name] = value()
 
+        if self._unique_values.tracks(document_class):
+            self._replace_repeated_unique_values(document_class, instance_data, generated, explicit=set(kwargs))
         return instance_data
+
+    def _replace_repeated_unique_values(
+        self, document_class: type[Document], instance_data: dict[str, Any], generated: set[str], explicit: set[str]
+    ) -> None:
+        """
+        Generate new values for unique fields until none repeats a value used by another document.
+
+        Values passed to `make` are never replaced: if they are repeated, MongoDB rejects them.
+        A declared default is only replaced when it belongs to the unique field itself.
+
+        Args:
+            document_class: The document class being generated.
+            instance_data: The field values, updated in place.
+            generated: The names of the fields filled with mock data.
+            explicit: The names of the fields passed to `make`.
+
+        Raises:
+            ValueError: If no unused value is found. Embedded documents don't raise, since the same
+                class can be used in fields with separate indexes; MongoDB has the final word.
+        """
+        replaceable = {}
+        for name, field in document_class._fields.items():
+            if name in instance_data and is_unique(field):
+                members = {member.split(".")[0] for member in index_members(field)}
+                replaceable[name] = (members & generated) | ({name} - explicit)
+
+        repeated: list[str] = []
+        for attempt in range(MAX_UNIQUE_ATTEMPTS):
+            repeated = [
+                name
+                for name, members in replaceable.items()
+                if members and self._unique_values.is_used(document_class, document_class._fields[name], instance_data)
+            ]
+            if not repeated:
+                break
+            for member in sorted(set().union(*(replaceable[name] for name in repeated))):
+                field = document_class._fields[member]
+                if attempt >= MAX_REALISTIC_ATTEMPTS and type(field) is StringField and not field.choices:
+                    # Faker's words and providers have a limited number of values.
+                    instance_data[member] = bakery_fields_generators._random_text(field)
+                else:
+                    instance_data[member] = self._generate_mock_data(field)
+
+        if repeated and not issubclass(document_class, EmbeddedDocument):
+            raise ValueError(
+                f"Could not generate an unused value for the unique field {document_class.__name__}.{repeated[0]}. "
+                "Pass an explicit value via kwargs, or call baker.cleanup() to delete the existing documents."
+            )
+        for name in replaceable:
+            self._unique_values.use(document_class, document_class._fields[name], instance_data)
 
     def seq(
         self,
@@ -260,6 +337,7 @@ class Baker:
         for instance in self._created_instances:
             instance.delete()
         self._created_instances.clear()
+        self._unique_values.clear()
 
 
 baker = Baker()

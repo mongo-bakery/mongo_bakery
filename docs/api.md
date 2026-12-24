@@ -6,4 +6,6 @@
 
 ::: mongo_bakery.sequences
 
+::: mongo_bakery.uniqueness
+
 ::: mongo_bakery.pytest_plugin
